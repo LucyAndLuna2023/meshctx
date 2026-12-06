@@ -185,6 +185,7 @@
             <span class="nav-desktop-items" style="display:flex;gap:20px;align-items:center;">
                 <a href="#features" class="nav-hide" data-lang-key="nav_features">Features</a>
                 <a href="#about" class="nav-hide" data-lang-key="nav_about">About</a>
+                <a href="/other-products.html" class="nav-hide" data-lang-key="nav_other">Other Products</a>
                 <a href="https://github.com/LucyAndLuna2023/meshctx">GitHub</a>
                 <a href="/getting-started" class="btn btn-ghost" data-lang-key="nav_docs">Docs</a>
                 <button class="btn-auth" id="auth-btn" onclick="showAuthModal()" data-lang-key="nav_signin">🔑 Sign In</button>
@@ -222,6 +223,7 @@
         <button class="nav-close-btn" onclick="toggleMobileNav()">✕</button>
         <a href="#features" onclick="toggleMobileNav()" data-lang-key="nav_features">Features</a>
         <a href="#about" onclick="toggleMobileNav()" data-lang-key="nav_about">About</a>
+        <a href="/other-products.html" onclick="toggleMobileNav()" data-lang-key="nav_other">Other Products</a>
         <a href="https://github.com/LucyAndLuna2023/meshctx" onclick="toggleMobileNav()">GitHub</a>
         <a href="/getting-started" onclick="toggleMobileNav()" data-lang-key="nav_docs">Docs</a>
         <button class="btn-auth" id="auth-btn-mobile" onclick="toggleMobileNav();showAuthModal()" data-lang-key="nav_signin">🔑 Sign In</button>
@@ -425,6 +427,7 @@ let _langPending = null; // pending language while L is loading
     L = { en: {
       hero_title: "The Agent That <span>Learns</span>",
       nav_features: "Features", nav_about: "About", nav_docs: "Documentation",
+      nav_other: "Other Products",
       hero_cta1: "⭐ Star on GitHub", hero_cta2: "Get Started →",
       cta_btn: "Get Started"
     }};

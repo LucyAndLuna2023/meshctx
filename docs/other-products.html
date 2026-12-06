@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self';">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta name="description" content="ctxkit agent memory toolkit, digital-human multilingual courses, a children etiquette animation IP, and enterprise AI services — by the MeshCtx team.">
+    <title>Other Products & Services — MeshCtx</title>
+    <link rel="icon" href="assets/logo.ico">
+    <style>
+        :root {
+            --bg: #0f0f1a; --bg2: #171726; --fg: #f1f5f9; --muted: #94a3b8;
+            --purple: #a78bfa; --cyan: #22d3ee; --green: #4ade80; --border: #2a2a3d;
+            --surface: #171726; --accent: #a78bfa; --fg-dim: #cbd5e1;
+        }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body { background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; line-height:1.6; }
+        a { color:var(--purple); }
+
+        /* ── nav (与 index.html 同构) ── */
+        nav { position:fixed; top:0; width:100%; background:rgba(15,15,26,0.92); backdrop-filter:blur(12px); border-bottom:1px solid var(--border); z-index:100; }
+        .nav-inner { max-width:1200px; margin:0 auto; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+        .logo { font-size:1.3rem; font-weight:800; }
+        .logo span { color:var(--purple); }
+        .nav-links { display:flex; gap:20px; align-items:center; }
+        .nav-links a { color:var(--muted); font-size:0.9rem; }
+        .nav-links a:hover { color:var(--fg); text-decoration:none; }
+        .btn { display:inline-block; padding:10px 24px; border-radius:8px; font-weight:600; font-size:0.95rem; transition:all .2s; cursor:pointer; border:none; text-decoration:none; }
+        .btn-primary { background:linear-gradient(135deg,#8b5cf6,#6366f1); color:#fff; }
+        .btn-primary:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(139,92,246,0.4); color:#fff; }
+        .btn-ghost { border:1px solid var(--border); color:var(--fg); background:transparent; }
+        .btn-ghost:hover { border-color:var(--purple); color:var(--fg); text-decoration:none; }
+        .nav-burger { display:none; background:transparent; border:1px solid var(--border); color:var(--fg); font-size:1.2rem; padding:2px 10px; border-radius:4px; cursor:pointer; margin-left:8px; }
+        .nav-mobile-menu { display:none; position:fixed; top:0; right:0; height:100%; width:260px; background:var(--bg2); z-index:300; padding:70px 20px 20px; box-shadow:-8px 0 24px rgba(0,0,0,0.5); flex-direction:column; gap:16px; overflow-y:auto; }
+        .nav-mobile-menu.show { display:flex; }
+        .nav-mobile-menu a, .nav-mobile-menu button { color:var(--muted); font-size:1rem; text-align:start; background:transparent; border:none; padding:8px 4px; cursor:pointer; width:100%; }
+        .nav-mobile-menu a:hover, .nav-mobile-menu button:hover { color:var(--fg); background:rgba(139,92,246,0.15); border-radius:4px; }
+        .nav-close-btn { position:absolute; top:14px; right:16px; background:transparent; border:none; color:var(--fg); font-size:1.6rem; cursor:pointer; }
+        .nav-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:299; }
+        .nav-overlay.show { display:block; }
+        .nav-mobile-menu .nav-close-btn { width:auto; padding:0; line-height:1; }
+        .lang-dropdown { position:relative; }
+        .lang-dropdown-toggle { background:transparent; border:1px solid var(--border); color:var(--fg); padding:6px 12px; border-radius:6px; cursor:pointer; font-size:0.85rem; }
+        .lang-dropdown-menu { display:none; position:absolute; right:0; top:110%; background:var(--bg2); border:1px solid var(--border); border-radius:8px; min-width:170px; z-index:200; box-shadow:0 8px 24px rgba(0,0,0,0.5); }
+        .lang-dropdown-menu.show { display:block; }
+        .lang-dropdown-menu button { display:block; width:100%; text-align:start; background:transparent; border:none; color:var(--muted); padding:9px 14px; cursor:pointer; font-size:0.9rem; }
+        .lang-dropdown-menu button:hover { color:var(--fg); background:rgba(139,92,246,0.15); }
+        .lang-dropdown-menu button.active { color:var(--purple); }
+
+        /* ── sections ── */
+        .hero { padding:150px 24px 90px; text-align:center; background:radial-gradient(ellipse at 50% 0%, rgba(139,92,246,0.15), transparent 60%); }
+        .hero img { width:200px; max-width:60%; margin-bottom:28px; border-radius:24px; display:inline-block; }
+        .hero h1 { font-size:2.8rem; font-weight:800; letter-spacing:-0.02em; margin-bottom:16px; }
+        .hero p { font-size:1.1rem; color:var(--muted); max-width:680px; margin:0 auto 32px; }
+        .hero-buttons { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+        section { padding:70px 24px; }
+        .section-inner { max-width:1200px; margin:0 auto; }
+        .section-title { font-size:2rem; font-weight:700; text-align:center; margin-bottom:48px; }
+        .section-title span { color:var(--purple); }
+        .feature-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:24px; }
+        .feature-card { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:28px; transition:border-color .2s; display:flex; flex-direction:column; }
+        .feature-card:hover { border-color:var(--purple); }
+        .feature-icon { font-size:2rem; margin-bottom:12px; }
+        .feature-card h3 { font-size:1.1rem; margin-bottom:8px; }
+        .feature-card p { color:var(--muted); font-size:0.9rem; }
+        .feature-card ul { margin:12px 0 16px; padding-inline-start:18px; color:var(--fg-dim); font-size:0.88rem; }
+        .feature-card li { margin-bottom:6px; }
+        .feature-card .card-actions { margin-top:auto; display:flex; flex-wrap:wrap; gap:8px; }
+        .card-actions a { font-size:0.82rem; padding:7px 14px; border-radius:6px; border:1px solid var(--border); color:var(--fg); text-decoration:none; }
+        .card-actions a:hover { border-color:var(--purple); color:var(--purple); text-decoration:none; }
+        .banner { background:linear-gradient(135deg, rgba(139,92,246,0.12), rgba(34,211,238,0.08)); border:1px solid var(--border); border-radius:12px; padding:32px; text-align:center; margin-bottom:32px; }
+        .banner h3 { font-size:1.4rem; margin-bottom:10px; }
+        .banner p { color:var(--muted); max-width:760px; margin:0 auto; font-size:0.95rem; }
+        .cta-box { text-align:center; background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:48px 24px; }
+        .cta-box h2 { font-size:1.8rem; margin-bottom:12px; }
+        .cta-box p { color:var(--muted); margin-bottom:24px; }
+        footer { border-top:1px solid var(--border); padding:32px 24px; text-align:center; color:var(--muted); font-size:0.85rem; }
+        @media (max-width: 768px) {
+            .hero h1 { font-size:1.9rem; }
+            .hero { padding:120px 16px 60px; }
+            section { padding:40px 16px; }
+            .section-title { font-size:1.5rem; margin-bottom:24px; }
+            .nav-desktop-items { display:none !important; }
+            .nav-burger { display:block; }
+        }
+        html[dir="rtl"] .nav-mobile-menu { right:auto; left:0; box-shadow:8px 0 24px rgba(0,0,0,0.5); }
+        html[dir="rtl"] .nav-close-btn { right:auto; left:16px; }
+    </style>
+</head>
+<body>
+<nav>
+    <div class="nav-inner">
+        <div class="logo"><a href="/" style="color:inherit;text-decoration:none;">Mesh<span>Ctx</span></a></div>
+        <div class="nav-links">
+            <span class="nav-desktop-items" style="display:flex;gap:20px;align-items:center;">
+                <a href="/" data-lang-key="nav_home">Home</a>
+                <a href="https://github.com/LucyAndLuna2023/meshctx">GitHub</a>
+                <a href="/getting-started.html" class="btn btn-ghost">Docs</a>
+            </span>
+            <span class="lang-dropdown">
+                <button class="lang-dropdown-toggle" onclick="document.getElementById('langMenu').classList.toggle('show')" id="langToggle">🌐 EN ▾</button>
+                <div class="lang-dropdown-menu" id="langMenu">
+                    <button data-lang="ar" onclick="switchLang('ar');closeDropdown()">🇸🇦 العربية</button>
+                    <button data-lang="he" onclick="switchLang('he');closeDropdown()">🇮🇱 עברית</button>
+                    <button data-lang="fa" onclick="switchLang('fa');closeDropdown()">🇮🇷 فارسی</button>
+                    <button data-lang="de" onclick="switchLang('de');closeDropdown()">🇩🇪 Deutsch</button>
+                    <button data-lang="en" class="active" onclick="switchLang('en');closeDropdown()">🇺🇸 English</button>
+                    <button data-lang="es" onclick="switchLang('es');closeDropdown()">🇪🇸 Español</button>
+                    <button data-lang="fr" onclick="switchLang('fr');closeDropdown()">🇫🇷 Français</button>
+                    <button data-lang="it" onclick="switchLang('it');closeDropdown()">🇮🇹 Italiano</button>
+                    <button data-lang="ja" onclick="switchLang('ja');closeDropdown()">🇯🇵 日本語</button>
+                    <button data-lang="ko" onclick="switchLang('ko');closeDropdown()">🇰🇷 한국어</button>
+                    <button data-lang="ru" onclick="switchLang('ru');closeDropdown()">🇷🇺 Русский</button>
+                    <button data-lang="zh" onclick="switchLang('zh');closeDropdown()">🇨🇳 中文</button>
+                </div>
+            </span>
+            <button class="nav-burger" onclick="toggleMobileNav()" aria-label="Menu">☰</button>
+        </div>
+    </div>
+    <div class="nav-overlay" id="navOverlay" onclick="toggleMobileNav()"></div>
+    <div class="nav-mobile-menu" id="navMobileMenu">
+        <button class="nav-close-btn" onclick="toggleMobileNav()">✕</button>
+        <a href="/" onclick="toggleMobileNav()" data-lang-key="nav_home">Home</a>
+        <a href="https://github.com/LucyAndLuna2023/meshctx" onclick="toggleMobileNav()">GitHub</a>
+        <a href="/getting-started.html" onclick="toggleMobileNav()">Docs</a>
+    </div>
+</nav>
+<main id="main-content">
+
+<!-- ═══ HERO ═══ -->
+<header class="hero">
+    <img src="assets/logo.jpg" alt="MeshCtx">
+    <h1 data-lang-key="op_hero_title">More Than an Agent Platform</h1>
+    <p data-lang-key="op_hero_desc">Beyond MeshCtx, our agent cluster builds and runs a whole product family: the ctxkit memory toolkit, a digital-human course factory, a children's etiquette animation IP, and enterprise AI services.</p>
+    <div class="hero-buttons">
+        <a href="#contact" class="btn btn-primary"><span data-lang-key="op_hero_cta_contact">Contact Us</span></a>
+        <a href="/" class="btn btn-ghost"><span data-lang-key="op_hero_cta_back">← Back to MeshCtx</span></a>
+    </div>
+</header>
+
+<!-- ═══ PRODUCTS ═══ -->
+<section id="products">
+    <div class="section-inner">
+        <h2 class="section-title"><span data-lang-key="op_sec_products_title">Products</span></h2>
+        <div class="feature-grid">
+            <div class="feature-card">
+                <div class="feature-icon">🧠</div>
+                <h3 data-lang-key="op_ctxkit_title">ctxkit — Agent Memory &amp; Output Verification</h3>
+                <p data-lang-key="op_ctxkit_desc">Patches the two classic agent weaknesses: cross-session memory (local retrieval) and output errors.</p>
+                <ul>
+                    <li data-lang-key="op_ctxkit_b1">Memory: local retrieval that survives sessions</li>
+                    <li data-lang-key="op_ctxkit_b2">Verification: arithmetic re-check, date validation, absolute-claim blocking</li>
+                </ul>
+                <div class="card-actions">
+                    <a href="https://github.com/LucyAndLuna2023/meshctx-ctxkit" target="_blank" rel="noopener"><span data-lang-key="op_ctxkit_cta">Open source · pip install meshctx-ctxkit</span></a>
+                </div>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🎓</div>
+                <h3 data-lang-key="op_course_title">Digital-Human Courses</h3>
+                <p data-lang-key="op_course_desc">A multilingual course factory with digital-human instructors: AI skills, business, content operations.</p>
+                <ul>
+                    <li data-lang-key="op_course_b1">12 courses × 5 languages (60 versions) — live now, lifetime access</li>
+                    <li data-lang-key="op_course_b2">Advanced: “Taming Your Agent” — keep AI from failing, burning money, forgetting</li>
+                </ul>
+                <div class="card-actions">
+                    <a href="https://meshctx.gumroad.com" target="_blank" rel="noopener"><span data-lang-key="op_course_gumroad">Gumroad store</span></a>
+                    <a href="https://meshctx.gumroad.com/l/sywrlr" target="_blank" rel="noopener"><span data-lang-key="op_course_direct">Direct course link</span></a>
+                    <a href="https://www.udemy.com/user/meshctx/" target="_blank" rel="noopener"><span data-lang-key="op_course_udemy">Udemy — search “Meshctx”</span></a>
+                    <a href="#contact"><span data-lang-key="op_course_lizhi">Lizhi Weike (Chinese — search 镁司科技)</span></a>
+                </div>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">📺</div>
+                <h3 data-lang-key="op_doodle_title">“Xiaodouding Learns Etiquette” — Children's Etiquette Animation IP</h3>
+                <p data-lang-key="op_doodle_desc">A fixed 3D character explains classic Chinese texts (Di Zi Gui, San Zi Jing, Qian Zi Wen, Li Ji) line by line in 70–80s vertical episodes.</p>
+                <ul>
+                    <li data-lang-key="op_doodle_b1">200+ episodes fully completed</li>
+                    <li data-lang-key="op_doodle_b2">For children aged 2–6 and their parents</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══ ENTERPRISE SERVICES ═══ -->
+<section id="services" style="background:var(--bg2);">
+    <div class="section-inner">
+        <h2 class="section-title"><span data-lang-key="op_sec_services_title">Enterprise Services</span></h2>
+        <div class="banner">
+            <h3 data-lang-key="op_buildai_title">We Build AI with AI</h3>
+            <p data-lang-key="op_buildai_desc">Every product we ship is developed continuously by a 30+ specialized agent cluster and released only after independent audit-agent cross-review. We are our own first customer.</p>
+        </div>
+        <div class="feature-grid">
+            <div class="feature-card">
+                <div class="feature-icon">🤖</div>
+                <h3 data-lang-key="op_emp_title">Enterprise AI Enablement</h3>
+                <p data-lang-key="op_emp_desc">AI is not chat — it's an employee working at a computer. Our AI employees work 7×24 without human supervision.</p>
+                <ul>
+                    <li data-lang-key="op_emp_b1">24/7 digital employees (cloud agent + management console)</li>
+                    <li data-lang-key="op_emp_b2">AI customer service (knowledge-base Q&amp;A, auto-answer, human handoff)</li>
+                    <li data-lang-key="op_emp_b3">Enterprise training content (digital-human course packs, multilingual, traceable)</li>
+                </ul>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🏭</div>
+                <h3 data-lang-key="op_line_title">Multilingual Content Production Line</h3>
+                <p data-lang-key="op_line_desc">A digital production line running 24/7: multilingual digital-human video, batch course production, automated subtitling and QC.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🌍</div>
+                <h3 data-lang-key="op_promo_title">Global Brand Promotion</h3>
+                <p data-lang-key="op_promo_desc">A dedicated promotion AI publishes multilingual content every day on X, LinkedIn, Telegram and SEO channels.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══ CONTACT ═══ -->
+<section id="contact">
+    <div class="section-inner">
+        <div class="cta-box">
+            <h2 data-lang-key="op_cta_title">Have a project in mind?</h2>
+            <p data-lang-key="op_cta_desc">No pricing on this site — tell us about your use case and we will get back to you.</p>
+            <a class="btn btn-primary" href="mailto:support@meshctx.com"><span data-lang-key="op_cta_btn">Email support@meshctx.com</span></a>
+        </div>
+    </div>
+</section>
+
+</main>
+<footer>
+    <p data-lang-key="op_footer_note">© 2026 Beijing Meshctx Co., Ltd. · meshctx.com</p>
+    <p style="margin-top:6px;"><a href="mailto:support@meshctx.com">support@meshctx.com</a> · <a href="/">meshctx.com</a></p>
+</footer>
+
+<script>
+// ═══ i18n (loads i18n/other-products.json; same meshctx-lang preference as landing) ═══
+var L = {};
+var _langPending = null;
+var OP_META = {
+    en:{t:"Other Products & Services — MeshCtx", d:"ctxkit agent memory toolkit, digital-human multilingual courses, a children etiquette animation IP, and enterprise AI services — by the MeshCtx team."},
+    zh:{t:"其他业务与产品 — MeshCtx", d:"ctxkit 智能体记忆组件、数字人多语种课程、儿童礼仪动画 IP、企业 AI 服务 — 来自 MeshCtx 团队。"},
+    ja:{t:"その他の製品・サービス — MeshCtx", d:"ctxkit エージェントメモリコンポーネント、デジタルヒューマン多言語講座、児童礼儀アニメ IP、企業向け AI サービス — MeshCtx チーム。"},
+    ko:{t:"기타 제품 · 서비스 — MeshCtx", d:"ctxkit 에이전트 메모리 컴포넌트, 디지털 휴먼 다국어 강좌, 아동 예절 애니메이션 IP, 기업용 AI 서비스 — MeshCtx 팀."},
+    es:{t:"Otros productos y servicios — MeshCtx", d:"ctxkit (memoria para agentes), cursos multilingües con presentadores digitales, IP de animación de etiqueta infantil y servicios de IA para empresas — del equipo MeshCtx."},
+    fr:{t:"Autres produits et services — MeshCtx", d:"ctxkit (mémoire pour agents), cours multilingues avec présentateurs digitaux, IP d'animation d'étiquette pour enfants et services IA pour entreprises — par l'équipe MeshCtx."},
+    de:{t:"Weitere Produkte & Services — MeshCtx", d:"ctxkit (Agenten-Gedächtnis), mehrsprachige Kurse mit Digital-Human-Dozenten, Kinder-Etikette-Animations-IP und KI-Services für Unternehmen — vom MeshCtx-Team."},
+    it:{t:"Altri prodotti e servizi — MeshCtx", d:"ctxkit (memoria per agenti), corsi multilingue con docenti digitali, IP di animazione di galateo per bambini e servizi AI per aziende — dal team MeshCtx."},
+    ar:{t:"منتجات وخدمات أخرى — MeshCtx", d:"ctxkit (ذاكرة الوكلاء)، ودورات متعددة اللغات بمذيعين رقميين، وملكية فنية لرسوم آداب السلوك للأطفال، وخدمات ذكاء اصطناعي للشركات — من فريق MeshCtx."},
+    ru:{t:"Другие продукты и сервисы — MeshCtx", d:"ctxkit (память для агентов), многоязычные курсы с цифровыми лекторами, детский анимационный IP по этикету и ИИ-сервисы для бизнеса — от команды MeshCtx."},
+    he:{t:"מוצרים ושירותים נוספים — MeshCtx", d:"ctxkit (זיכרון לסוכנים), קורסים רב-לשוניים עם מרצים דיגיטליים, מותג אנימציה להוראת נימוסים לילדים ושירותי AI לעסקים — מצוות MeshCtx."},
+    fa:{t:"محصولات و خدمات دیگر — MeshCtx", d:"ctxkit (حافظه عامل‌ها)، دوره‌های چندزبانه با مدرس‌های دیجیتال، برند انیمیشن آداب برای کودکان و خدمات هوش مصنوعی برای سازمان‌ها — از تیم MeshCtx."}
+};
+var LANG_LABELS = {en:'🇺🇸 English',zh:'🇨🇳 中文',ja:'🇯🇵 日本語',ko:'🇰🇷 한국어',es:'🇪🇸 Español',fr:'🇫🇷 Français',de:'🇩🇪 Deutsch',it:'🇮🇹 Italiano',ar:'🇸🇦 العربية',he:'🇮🇱 עברית',fa:'🇮🇷 فارسی',ru:'🇷🇺 Русский'};
+
+(async function _loadI18n() {
+  try {
+    var resp = await fetch('i18n/other-products.json');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    L = await resp.json();
+  } catch (e) {
+    console.warn('MeshCtx OP: failed to load i18n/other-products.json', e);
+    L = { en: { nav_home: "Home" } };
+  }
+  if (_langPending) { switchLang(_langPending); _langPending = null; }
+})();
+
+function closeDropdown() { document.getElementById('langMenu').classList.remove('show'); }
+function toggleMobileNav() {
+    var menu = document.getElementById('navMobileMenu');
+    var overlay = document.getElementById('navOverlay');
+    if (!menu || !overlay) return;
+    var open = !menu.classList.contains('show');
+    menu.classList.toggle('show', open);
+    overlay.classList.toggle('show', open);
+    if (open) closeDropdown();
+    document.body.style.overflow = open ? 'hidden' : '';
+}
+window.addEventListener('resize', function() {
+    if (window.innerWidth > 768) {
+        var menu = document.getElementById('navMobileMenu');
+        var overlay = document.getElementById('navOverlay');
+        if (menu) menu.classList.remove('show');
+        if (overlay) overlay.classList.remove('show');
+        document.body.style.overflow = '';
+    }
+});
+
+function switchLang(lang) {
+    if (!L || Object.keys(L).length === 0 || !L['en']) { _langPending = lang; return; }
+    var toggle = document.getElementById('langToggle');
+    if (toggle) toggle.textContent = (LANG_LABELS[lang] || ('🌐 ' + lang.toUpperCase())) + ' ▾';
+    document.querySelectorAll('.lang-dropdown-menu button').forEach(function(b) {
+        b.classList.toggle('active', b.getAttribute('data-lang') === lang);
+    });
+    document.querySelectorAll('[data-lang-key]').forEach(function(el) {
+        var key = el.getAttribute('data-lang-key');
+        var val = (L[lang] && L[lang][key] !== undefined) ? L[lang][key]
+                : (L['en'] && L['en'][key] !== undefined) ? L['en'][key] : undefined;
+        if (val === undefined) { console.warn('MeshCtx OP: missing key "' + key + '" for ' + lang); return; }
+        el.innerHTML = val;
+    });
+    if (document.documentElement) {
+        document.documentElement.lang = lang;
+        document.documentElement.dir = (lang === 'ar' || lang === 'he' || lang === 'fa') ? 'rtl' : 'ltr';
+    }
+    var pm = OP_META[lang] || OP_META['en'];
+    document.title = pm.t;
+    var md = document.querySelector('meta[name="description"]');
+    if (md) md.content = pm.d;
+    try { localStorage.setItem('meshctx-lang', lang); } catch (e) {}
+}
+
+var saved = null;
+try { saved = localStorage.getItem('meshctx-lang'); } catch (e) {}
+if (L && Object.keys(L).length > 0 && L['en']) { switchLang(saved || 'en'); }
+else { _langPending = saved || 'en'; }
+</script>
+</body>
+</html>

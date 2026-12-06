@@ -269,7 +269,8 @@
   "f36_title": "Official Benchmarks",
   "f36_desc": "SWE-bench Verified / GAIA / LongMemEval harness with disciplined self-run vs official reporting.",
   "f37_title": "Org Governance",
-  "f37_desc": "For teams & enterprises: import your org structure (JSON/CSV), grant roles from owner to auditor, and keep task cards, routines and shared memory scoped per department — every step auditable and exportable."
+  "f37_desc": "For teams & enterprises: import your org structure (JSON/CSV), grant roles from owner to auditor, and keep task cards, routines and shared memory scoped per department — every step auditable and exportable.",
+  "nav_other": "Other Products"
  },
  "zh": {
   "hero_title": "会<span>学习</span>的智能体",
@@ -541,7 +542,8 @@
   "f36_title": "官方评测公信力",
   "f36_desc": "SWE-bench Verified / GAIA / LongMemEval harness——自测与官方提交分口径呈现。",
   "f37_title": "组织治理",
-  "f37_desc": "团队与企业版：组织架构导入(JSON/CSV)、RBAC 授权(owner→auditor)、任务卡/值守/部门记忆按部门数据权限隔离 —— 全程可审计、可导出。"
+  "f37_desc": "团队与企业版：组织架构导入(JSON/CSV)、RBAC 授权(owner→auditor)、任务卡/值守/部门记忆按部门数据权限隔离 —— 全程可审计、可导出。",
+  "nav_other": "其他业务与产品"
  },
  "fr": {
   "hero_title": "L'Agent qui <span>Apprend</span>",
@@ -813,7 +815,8 @@
   "f36_title": "Benchmarks officiels",
   "f36_desc": "Harness SWE-bench Verified / GAIA / LongMemEval — auto-run vs soumission officielle séparés.",
   "f37_title": "Gouvernance d'organisation",
-  "f37_desc": "Pour équipes & entreprises : importez la structure (JSON/CSV), attribuez des rôles de owner à auditor, et gardez cartes, routines et mémoire partagée scopées par service — chaque étape est traçable et exportable."
+  "f37_desc": "Pour équipes & entreprises : importez la structure (JSON/CSV), attribuez des rôles de owner à auditor, et gardez cartes, routines et mémoire partagée scopées par service — chaque étape est traçable et exportable.",
+  "nav_other": "Autres produits"
  },
  "de": {
   "hero_title": "Der Agent, der <span>lernt</span>",
@@ -1085,7 +1088,8 @@
   "f36_title": "Offizielle Benchmarks",
   "f36_desc": "SWE-bench Verified / GAIA / LongMemEval Harness — Selbstlauf vs offizielle Einreichung getrennt.",
   "f37_title": "Organisations-Governance",
-  "f37_desc": "Für Teams & Unternehmen: Struktur importieren (JSON/CSV), Rollen von Owner bis Auditor vergeben und Task-Karten, Routinen und gemeinsamen Speicher je Abteilung berechtigen — jeder Schritt prüf- und exportierbar."
+  "f37_desc": "Für Teams & Unternehmen: Struktur importieren (JSON/CSV), Rollen von Owner bis Auditor vergeben und Task-Karten, Routinen und gemeinsamen Speicher je Abteilung berechtigen — jeder Schritt prüf- und exportierbar.",
+  "nav_other": "Weitere Produkte"
  },
  "ja": {
   "hero_title": "学習する<span>エージェント</span>",
@@ -1357,7 +1361,8 @@
   "f36_title": "公式ベンチマーク",
   "f36_desc": "SWE-bench Verified / GAIA / LongMemEval ハーネス — 自走と公式提出を区分して報告。",
   "f37_title": "組織ガバナンス",
-  "f37_desc": "チーム・企業向け: 組織構造のインポート(JSON/CSV)、ロール付与(owner→auditor)、タスクカード・ルーティン・共有メモリを部門データ権限ごとに分離 — すべて監査・出力可能。"
+  "f37_desc": "チーム・企業向け: 組織構造のインポート(JSON/CSV)、ロール付与(owner→auditor)、タスクカード・ルーティン・共有メモリを部門データ権限ごとに分離 — すべて監査・出力可能。",
+  "nav_other": "その他の製品・サービス"
  },
  "ko": {
   "hero_title": "학습하는 <span>에이전트</span>",
@@ -1629,7 +1634,8 @@
   "f36_title": "공식 벤치마크",
   "f36_desc": "SWE-bench Verified / GAIA / LongMemEval 하네스 — 자체 실행과 공식 제출 구분 보고.",
   "f37_title": "조직 거버넌스",
-  "f37_desc": "팀/엔터프라이즈용: 조직 구조 가져오기(JSON/CSV), 역할 부여(owner→auditor), 작업 카드·루틴·공유 메모리를 부서 데이터 권한으로 격리 — 전 과정 감사·내보내기 가능."
+  "f37_desc": "팀/엔터프라이즈용: 조직 구조 가져오기(JSON/CSV), 역할 부여(owner→auditor), 작업 카드·루틴·공유 메모리를 부서 데이터 권한으로 격리 — 전 과정 감사·내보내기 가능.",
+  "nav_other": "기타 제품 · 서비스"
  },
  "es": {
   "hero_title": "El Agente que <span>Aprende</span>",
@@ -1901,7 +1907,8 @@
   "f36_title": "Benchmarks oficiales",
   "f36_desc": "Harness SWE-bench Verified / GAIA / LongMemEval — auto-ejecución vs envío oficial por separado.",
   "f37_title": "Gobernanza de organización",
-  "f37_desc": "Para equipos y empresas: importe la estructura (JSON/CSV), conceda roles de owner a auditor y mantenga tarjetas, rutinas y memoria compartida con alcance por departamento — todo trazable y exportable."
+  "f37_desc": "Para equipos y empresas: importe la estructura (JSON/CSV), conceda roles de owner a auditor y mantenga tarjetas, rutinas y memoria compartida con alcance por departamento — todo trazable y exportable.",
+  "nav_other": "Otros productos"
  },
  "it": {
   "hero_title": "L'Agente Che <span>Impara</span>",
@@ -2173,7 +2180,8 @@
   "f36_title": "Benchmark ufficiali",
   "f36_desc": "Harness SWE-bench Verified / GAIA / LongMemEval — auto-run vs submission ufficiale separati.",
   "f37_title": "Governance organizzativa",
-  "f37_desc": "Per team e aziende: importa la struttura (JSON/CSV), assegna ruoli da owner ad auditor e tieni task card, routine e memoria condivisa con ambito per reparto — ogni passo tracciabile ed esportabile."
+  "f37_desc": "Per team e aziende: importa la struttura (JSON/CSV), assegna ruoli da owner ad auditor e tieni task card, routine e memoria condivisa con ambito per reparto — ogni passo tracciabile ed esportabile.",
+  "nav_other": "Altri prodotti"
  },
  "ar": {
   "hero_title": "الوكيل الذي <span>يتعلّم</span>",
@@ -2445,7 +2453,8 @@
   "f36_title": "معايير رسمية",
   "f36_desc": "أدوات SWE-bench Verified / GAIA / LongMemEval — فصل التشغيل الذاتي عن التقديم الرسمي.",
   "f37_title": "حوكمة المنظمة",
-  "f37_desc": "للفرق والمؤسسات: استورد هيكل المنظمة (JSON/CSV)، ومنح الأدوار من owner إلى auditor، وأبقِ بطاقات المهام والروتينات والذاكرة المشتركة بنطاق القسم — كل خطوة قابلة للتدقيق والتصدير."
+  "f37_desc": "للفرق والمؤسسات: استورد هيكل المنظمة (JSON/CSV)، ومنح الأدوار من owner إلى auditor، وأبقِ بطاقات المهام والروتينات والذاكرة المشتركة بنطاق القسم — كل خطوة قابلة للتدقيق والتصدير.",
+  "nav_other": "منتجات أخرى"
  },
  "ru": {
   "hero_title": "Агент, который <span>учится</span>",
@@ -2717,7 +2726,8 @@
   "f36_title": "Официальные бенчмарки",
   "f36_desc": "Harness SWE-bench Verified / GAIA / LongMemEval — самозапуск и официальная подача раздельно.",
   "f37_title": "Управление организацией",
-  "f37_desc": "Для команд и компаний: импорт структуры (JSON/CSV), роли от owner до auditor; карточки задач, рутины и общая память — по правам доступа отделов; каждый шаг подлежит аудиту и экспорту."
+  "f37_desc": "Для команд и компаний: импорт структуры (JSON/CSV), роли от owner до auditor; карточки задач, рутины и общая память — по правам доступа отделов; каждый шаг подлежит аудиту и экспорту.",
+  "nav_other": "Другие продукты"
  },
  "he": {
   "Benchmark": "Benchmark",
@@ -2989,7 +2999,8 @@
   "win_macos_title": "macOS",
   "win_portable_desc": "ללא התקנה · חלץ והרץ · זמן ריצה עצמאי",
   "win_portable_title": "מהדורה ניידת",
-  "win_title": "🪟 לקוח שולחני ל־Windows"
+  "win_title": "🪟 לקוח שולחני ל־Windows",
+  "nav_other": "מוצרים נוספים"
  },
  "fa": {
   "hero_title": "هوش مصنوعی که <span>یاد می‌گیرد</span>",
@@ -3261,6 +3272,7 @@
   "f36_title": "محک‌های رسمی",
   "f36_desc": "GAIA و SWE-bench تأییدشده",
   "f37_title": "حاکمیت سازمانی",
-  "f37_desc": "کنترل‌های سازمانی و سیاست‌ها"
+  "f37_desc": "کنترل‌های سازمانی و سیاست‌ها",
+  "nav_other": "محصولات دیگر"
  }
 }
