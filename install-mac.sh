@@ -676,7 +676,7 @@ T() {
 }
 
 INSTALL_DIR="${HOME}/.meshctx"
-VERSION="3.137.23"
+VERSION="3.137.24"
 REPO="LucyAndLuna2023/meshctx"
 SRC_URL="https://github.com/${REPO}/archive/refs/tags/v${VERSION}.tar.gz"
 # v3.137.8 (002codex B3 同步): 端口解析 = MESHCTX_PORT env > .env 持久化 > 3001;
@@ -1157,103 +1157,97 @@ elif [ -n "${SOURCE_DIR}" ]; then
     [ -d "${SOURCE_DIR}/.git" ] && cp -R "${SOURCE_DIR}/.git" "${INSTALL_DIR}/" 2>/dev/null || true
     echo -e "  ${GREEN}✓${NC} Source copied to ${INSTALL_DIR}"
 else
-    tar xzf "${TARBALL}" -C "${INSTALL_DIR}" --exclude='config.yaml' --exclude='.env' --exclude='provider_config.json' --exclude='data' --exclude='memories' --exclude='conversations' --exclude='agents' --exclude='profiles' --exclude='trajectories' --exclude='web3_journal' --exclude='knowledge' --exclude='goals' --exclude='genomes' --exclude='heartbeats' --exclude='backups' --exclude='diff_backups' --exclude='crew_templates' --exclude='archives' --exclude='.history_' --exclude='.active_profile' --exclude='hub_env.json' --exclude='*.jsonl' --exclude='.git' 2>/dev/null || {
+    _SOURCE_STAGE=$(mktemp -d "${TMPDIR}/meshctx-source.XXXXXXXX") || exit 1
+    tar xzf "${TARBALL}" -C "${_SOURCE_STAGE}" --exclude='config.yaml' --exclude='.env' --exclude='provider_config.json' --exclude='data' --exclude='memories' --exclude='conversations' --exclude='agents' --exclude='profiles' --exclude='trajectories' --exclude='web3_journal' --exclude='knowledge' --exclude='goals' --exclude='genomes' --exclude='heartbeats' --exclude='backups' --exclude='diff_backups' --exclude='crew_templates' --exclude='archives' --exclude='.history_' --exclude='.active_profile' --exclude='hub_env.json' --exclude='*.jsonl' --exclude='.git' || {
         echo -e "${RED}✗ Extraction failed${NC}"; exit 1
     }
-    # ── BEGIN FLATTEN v3.137.23 (002codex 真实 tarball 复现: 顶层 = meshctx-<commit SHA>) ──
-    # 真实 GitHub 源码 tarball 顶层目录名 = meshctx-<commit SHA> (不含版本号!).
-    # 旧版按 ${VERSION} 名称匹配 -> 真实 SHA 目录永远不匹配 -> 失败重试路径 (.21 残留 + .22 重装)
-    # 在多候选无版本匹配处 fail-closed -> 升级不可完成 (002codex 真实 tarball 双候选实验实证).
-    # v3.137.23 修法 (002codex 处方): **按内容识别候选** (读 src/__init__.py + pyproject.toml
-    # 的版本, 匹配 ${VERSION}) + **staging 预检后再合并** (失败零副作用, 不删候选不污染安装根).
-    # ① 收集候选并按内容识别
-    _CANDS=$(find "${INSTALL_DIR}" -maxdepth 1 -mindepth 1 -type d -name 'meshctx-*' 2>/dev/null)
-    _ncand=$(printf '%s\n' "${_CANDS}" | grep -c . 2>/dev/null || true)
-    _ncand=${_ncand:-0}
-    _SUBDIR=""
-    if [ "${_ncand}" -gt 0 ]; then
-        _MATCH=""
-        _nmatch=0
-        for _c in ${_CANDS}; do
-            _cver=$(${PYTHON_BIN:-python3} -c "
-import re,sys
+    # ── BEGIN FLATTEN (both tagged and SHA-named source archives) ──
+    "${PYTHON_BIN:-python3}" - "$INSTALL_DIR" "$VERSION" "${_SOURCE_STAGE:-$INSTALL_DIR}" <<'PY_STAGE' || exit 1
+import os, re, shutil, sys, tempfile
+from pathlib import Path
+
+root, version, unpacked = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+
+def matches(base):
+    def read(rel, field):
+        text = (base / rel).read_text(encoding="utf-8")
+        values = re.findall(r"""(?m)^\s*""" + field + r"""\s*=\s*["']([0-9.]+)["']\s*(?:#.*)?$""", text)
+        return values == [version]
+    try:
+        return read("pyproject.toml", "version") and read("src/__init__.py", "__version__")
+    except (OSError, UnicodeError):
+        return False
+
+candidates = [p for p in unpacked.glob("meshctx-*") if p.is_dir() and not p.is_symlink()]
+if not candidates:
+    if (unpacked / "pyproject.toml").is_file():
+        candidates = [unpacked]
+    else:
+        candidates = [p for p in unpacked.iterdir() if p.is_dir() and not p.is_symlink()
+                      and (p / "src/main.py").is_file()]
+selected = [p for p in candidates if matches(p)]
+if len(selected) != 1:
+    sys.exit("Expected one source matching both metadata and payload for " + version)
+source = selected[0]
+if source == root:
+    sys.exit(0)
+
+# Preserve existing private modules and local data. Copy first, then switch files.
+protected = {".git", "venv", ".venv", ".env", "config.yaml", "data", "memories",
+             "memories_api", "persistent_memory.json", "profiles", "conversations",
+             "provider_config.json", "hub_env.json", ".active_profile", "trajectories",
+             "agents", "web3_journal", "knowledge", "goals", "genomes", "heartbeats",
+             "backups", "diff_backups", "crew_templates", "archives", "work"}
+work = Path(tempfile.mkdtemp(prefix=".source-install-", dir=root))
+pending, undo, created = [], [], []
 try:
-    meta = open('${_c}/pyproject.toml', encoding='utf-8').read()
-    m = re.search('version = .([0-9][0-9.]*).', meta)
-    mv = m.group(1) if m else 'MISSING'
-except Exception:
-    mv = 'MISSING'
-try:
-    init = open('${_c}/src/__init__.py', encoding='utf-8').read()
-    m2 = re.search('__version__ = .([0-9][0-9.]*).', init)
-    pv = m2.group(1) if m2 else 'MISSING'
-except Exception:
-    pv = 'MISSING'
-print(f'{mv}|{pv}')
-" 2>/dev/null || echo 'MISSING|MISSING')
-            _cmeta=${_cver%%|*}
-            _cpayload=${_cver##*|}
-            echo -e "  ${CYAN}→ 候选 ${_c##*/}: pyproject=${_cmeta} src/payload=${_cpayload}${NC}"
-            if [ "${_cmeta}" = "${VERSION}" ] && [ "${_cpayload}" = "${VERSION}" ]; then
-                _MATCH="${_c}"
-                _nmatch=$((_nmatch + 1))
-            fi
-        done
-        if [ "${_nmatch}" -eq 0 ]; then
-            echo -e "${RED}✗ 无候选内容匹配安装版本 ${VERSION} — fail-closed 拒绝拍平 (真实 tarball 顶层=meshctx-<SHA>, 按内容识别)${NC}"
-            exit 1
-        fi
-        if [ "${_nmatch}" -gt 1 ]; then
-            echo -e "${RED}✗ 多个候选内容均匹配 ${VERSION} — 歧义, fail-closed:${NC}"
-            echo "${_MATCH}" | sed 's/^/    /'
-            exit 1
-        fi
-        _SUBDIR="${_MATCH}"
-    fi
-    # ② staging 预检后合并 (002codex: 先合并后自检会在失败时污染安装根且删候选)
-    if [ -n "${_SUBDIR}" ]; then
-        # 预检: 候选自身 metadata/payload 已在识别阶段校验一致; 直接合并
-        cp -Rp "${_SUBDIR}"/. "${INSTALL_DIR}/" || {
-            echo -e "${RED}✗ 合并拍平失败${NC}"; exit 1
-        }
-        rm -rf "${_SUBDIR}"
-        echo -e "  ${GREEN}✓${NC} Source merged (content-identified) from ${_SUBDIR##*/}"
-    elif [ ! -f "${INSTALL_DIR}/pyproject.toml" ]; then
-        # 兜底: 无候选且顶层无 pyproject → 扫描解压特征目录 (src/main.py+pyproject.toml)
-        for _d in "${INSTALL_DIR}"/*/; do
-            if [ -f "${_d}src/main.py" ] && [ -f "${_d}pyproject.toml" ]; then
-                _SUBDIR="${_d%/}"
-                break
-            fi
-        done
-        if [ -n "${_SUBDIR}" ]; then
-            cp -Rp "${_SUBDIR}"/. "${INSTALL_DIR}/" || { echo -e "${RED}✗ 合并失败${NC}"; exit 1; }
-            rm -rf "${_SUBDIR}"
-            echo -e "  ${GREEN}✓${NC} Source merged (feature-scan) from ${_SUBDIR##*/}"
-        fi
-    fi
-    # ③ 合并后一致性自检 (payload 必须 == VERSION; 不符红字退出 — 防静默旧版)
-    if command -v python3 >/dev/null 2>&1; then
-        _PAYLOAD_VER=$(python3 -c "
-import re,sys
-try:
-    src = open('${INSTALL_DIR}/src/__init__.py', encoding='utf-8').read()
-except Exception:
-    print('MISSING'); sys.exit(0)
-m = re.search('__version__ = .([0-9][0-9.]*).', src)
-print(m.group(1) if m else 'MISSING')
-" 2>/dev/null || echo MISSING)
-        if [ "${_PAYLOAD_VER}" != "${VERSION}" ]; then
-            echo -e "${RED}✗ 版本一致性自检失败: src payload=${_PAYLOAD_VER} ≠ 安装版本 ${VERSION} — 拒绝继续 (防静默旧版)${NC}"
-            exit 1
-        fi
-        echo -e "  ${GREEN}✓${NC} 版本一致性自检: src payload ${_PAYLOAD_VER} == ${VERSION}"
-    fi
-    # ④ 残留检测
-    _LEFT=$(find "${INSTALL_DIR}" -maxdepth 1 -mindepth 1 -type d -name 'meshctx-*' 2>/dev/null | head -1)
-    if [ -n "${_LEFT}" ]; then
-        echo -e "${RED}⚠ 拍平后残留解压目录: ${_LEFT} — 请人工检查${NC}"
-    fi
+    for path in sorted(source.rglob("*")):
+        rel = path.relative_to(source)
+        if rel.parts[0] in protected or rel.parts[0].startswith(".history_"):
+            continue
+        dest = root / rel
+        if path.is_symlink() or dest.is_symlink():
+            raise OSError("Unsupported symlink during merge: " + str(rel))
+        if dest.exists() and path.is_dir() != dest.is_dir():
+            raise OSError("File/directory conflict: " + str(rel))
+        if path.is_dir():
+            continue
+        if not path.is_file() or (dest.exists() and not dest.is_file()):
+            raise OSError("Expected regular file: " + str(rel))
+        new, old = work / "new" / rel, work / "old" / rel
+        new.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, new)
+        if dest.exists():
+            old.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, old)
+        pending.append((new, dest, old))
+    if not matches(work / "new"):
+        raise OSError("Staged version mismatch")
+    for new, dest, old in pending:
+        for parent in reversed(dest.relative_to(root).parents):
+            directory = root / parent
+            if not directory.exists():
+                directory.mkdir()
+                created.append(directory)
+        os.replace(new, dest)
+        undo.append((dest, old))
+    if not matches(root):
+        raise OSError("Installed version mismatch")
+except BaseException:
+    # If rollback itself is interrupted the backups remain under work/old.
+    for dest, old in reversed(undo):
+        if old.exists():
+            os.replace(old, dest)
+        else:
+            dest.unlink()
+    for directory in reversed(created):
+        directory.rmdir()
+    shutil.rmtree(work)
+    raise
+shutil.rmtree(work)
+shutil.rmtree(source)
+print("Source merged (content-identified):", version)
+PY_STAGE
     # ── END FLATTEN ──
 fi
 

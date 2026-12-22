@@ -3,7 +3,7 @@
 """对外 Memory API 服务 (WP3, MCTX-PLAN-2026-0903 P0-3 记忆产品化).
 
 复用 memory_v2 检索内核 (TfidfVectorizer/VectorStore), 加"商品化外衣":
-- 每命名空间持久化 (~/.meshctx/memories_api/<owner>:<ns>/entries.json, 原子写)
+- 每命名空间持久化 (~/.meshctx/memories_api/<owner>/<ns>.json, 原子写)
 - HTTP 路由 /api/v1/memory (auth_v2 白名单; 端内 owner 归因 → 跨 owner 隔离 404)
 - 对外检索: TF-IDF top_k; 删除/GDPR 整命名空间删除 (002meshctx P3③)
 MCP 工具 (WP5) 经本服务线程安全接口接入。
@@ -20,6 +20,8 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+
+from ..local_store import write_json, write_lock
 
 logger = logging.getLogger("meshctx.memory_api")
 
@@ -54,7 +56,6 @@ class MemoryService:
     def __init__(self, base_dir: str | os.PathLike = ""):
         self._base = pathlib.Path(base_dir) if base_dir else MEMORIES_DIR
         self._lock = threading.RLock()
-        self._entries: Dict[str, Dict[str, Dict[str, Any]]] = {}   # key -> {id: entry}
 
     # ── 持久化 (分层 <owner>/<ns>.json — P3-A 防路径碰撞) ──
     def _path(self, key: str) -> pathlib.Path:
@@ -62,32 +63,21 @@ class MemoryService:
         return self._base / _esc(owner) / f"{_esc(ns)}.json"
 
     def _load(self, key: str) -> Dict[str, Dict[str, Any]]:
-        if key in self._entries:
-            return self._entries[key]
-        d: Dict[str, Dict[str, Any]] = {}
+        # MCP and HTTP may have different lifetimes. Never reuse a stale snapshot.
         try:
-            p = self._path(key)
-            if p.exists():
-                data = json.loads(p.read_text(encoding="utf-8"))
-                for e in data.get("entries", []) or []:
-                    if e.get("id"):
-                        d[e["id"]] = e
-        except Exception:
-            logger.debug("memory load failed %s", key, exc_info=True)
-        self._entries[key] = d
-        return d
+            data = json.loads(self._path(key).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        entries = data.get("entries")
+        if data.get("namespace", key) != key or not isinstance(entries, list):
+            raise ValueError("invalid memory namespace")
+        result = {entry["id"]: entry for entry in entries}
+        if len(result) != len(entries):
+            raise ValueError("duplicate memory ID")
+        return result
 
-    def _save(self, key: str) -> None:
-        try:
-            p = self._path(key)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-            tmp.write_text(json.dumps({"namespace": key,
-                                       "entries": list(self._entries.get(key, {}).values())},
-                                      ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, p)
-        except Exception:
-            logger.exception("memory save failed %s", key)
+    def _save(self, key, entries):
+        write_json(self._path(key), {"namespace": key, "entries": list(entries.values())})
 
     # ── 审计 (P3-1/002codex: 记忆写属敏感数据, 逐操作落盘) ──
     def _audit(self, action: str, key: str, entry_id: str = "") -> None:
@@ -104,13 +94,13 @@ class MemoryService:
 
     # ── 业务 ────────────────────────────────────────────────
     def store(self, key: str, text: str, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        with self._lock:
+        with self._lock, write_lock(self._path(key)):
             d = self._load(key)
             eid = uuid.uuid4().hex[:16]
             entry = {"id": eid, "text": text, "ts": time.time(),
                      "meta": dict(meta or {})}
             d[eid] = entry
-            self._save(key)
+            self._save(key, d)
             self._audit("store", key, eid)
             return entry
 
@@ -163,26 +153,24 @@ class MemoryService:
             return sorted(self._load(key).values(), key=lambda e: -e["ts"])
 
     def delete_entry(self, key: str, entry_id: str) -> bool:
-        with self._lock:
+        with self._lock, write_lock(self._path(key)):
             d = self._load(key)
             if entry_id not in d:
                 return False
             del d[entry_id]
-            self._save(key)
+            self._save(key, d)
             self._audit("delete_entry", key, entry_id)
             return True
 
     def delete_namespace(self, key: str) -> bool:
         """GDPR 删除 (002meshctx P3③): 整命名空间删除。"""
-        with self._lock:
+        with self._lock, write_lock(self._path(key)):
             p = self._path(key)
-            removed = p.exists()
             try:
-                if removed:
-                    p.unlink()
-            except Exception:
-                logger.debug("ns delete file", exc_info=True)
-            self._entries.pop(key, None)
+                p.unlink()
+                removed = True
+            except FileNotFoundError:
+                removed = False
             self._audit("delete_namespace", key)
             return removed
 

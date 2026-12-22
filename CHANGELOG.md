@@ -1,3 +1,11 @@
+## [v3.137.24] - 2026-12-23 (release candidate)
+
+- Serialize shared JSON updates across processes and reload namespace snapshots before writing. Surface failed commits.
+- Read legacy dates and epoch seconds, include saved chat facts in local search, and avoid padding retrieval with unrelated episodic memories.
+- Package Web UI templates, translations and static resources with the wheel. Check installed routes in CI.
+- Stage Linux and macOS source archives, validate both versions, and restore replaced files on merge errors.
+- Keep pending tasks resumable at the estimated token budget limit.
+
 ## [v3.137.23] - 2026-11-09 (patch: 002codex v3.137.22 FAIL 清偿 — 真实 tarball 内容识别 + staging 预检)
 
 > 002codex 用**真实 GitHub 源码 tarball** 复现: 顶层目录 = meshctx-<commit SHA> (不含版本号!)。

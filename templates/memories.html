@@ -101,48 +101,48 @@ function switchMemTab(name) {
 }
 
 // ═══ 记忆搜索 ═══
-var _memData = null;
-async function loadMemData() {
-    if (_memData) return _memData;
-    try {
-        var r = await fetch('/api/memories/search?q=');
-        _memData = await r.json();
-    } catch(e) { _memData = {memories:[]}; }
-    return _memData;
-}
-
+let searchSequence = 0;
 async function searchMemories() {
-    var q = document.getElementById('memSearchInput').value.trim();
-    var container = document.getElementById('memSearchResults');
-    if (!q) { container.innerHTML = window.__t('<div class="graph-placeholder"><div class="icon">🔎</div>输入关键词后点击搜索</div>'); return; }
-
-    container.innerHTML = window.__t('<div style="text-align:center;padding:40px;color:var(--muted)">⏳ 搜索中...</div>');
-
+    const sequence = ++searchSequence;
+    const q = document.getElementById('memSearchInput').value.trim();
+    const container = document.getElementById('memSearchResults');
+    const label = (key, fallback) => (window.__t && window.__t(key)) || fallback;
+    container.textContent = q ? '…' : label('输入关键词搜索记忆...', 'Enter a keyword');
+    if (!q) return;
     try {
-        var r = await fetch('/api/memories/search?q=' + encodeURIComponent(q));
-        var d = await r.json();
-        if (!d.memories || !d.memories.length) {
-            container.innerHTML = window.__t('<div class="graph-placeholder"><div class="icon">📭</div>未找到匹配 "<b>')+q+window.__t('</b>" 的记忆</div>');
+        const response = await fetch('/api/memory/search', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({query: q})
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        if (sequence !== searchSequence) return;
+        if (!Array.isArray(data.results)) throw new Error('Invalid response');
+        if (!data.results.length) {
+            container.textContent = label('暂无记忆', 'No matches');
             return;
         }
-        var html = window.__t('<div style="margin-top:8px;font-size:12px;color:var(--muted);margin-bottom:12px">找到 <b>')+d.memories.length+window.__t('</b> 条结果</div>');
-        html += '<div class="memories-grid">';
-        d.memories.forEach(function(m){
-            var stars = Math.floor((m.importance||0.5)*3);
-            html += '<div class="memory-card">'
-                +'<div class="memory-header">'
-                +'<span class="memory-key">'+(m.key||'')+'</span>'
-                +'<span class="memory-importance">'+(stars>=3?'⭐⭐⭐':stars>=2?'⭐⭐':'⭐')+'</span>'
-                +'</div>'
-                +'<div class="memory-value">'+((m.value||'').substring(0,200))+'</div>'
-                +'<div class="memory-meta">'
-                +'<span class="badge badge-outline">'+(m.project_name||'')+'</span>'
-                +'</div></div>';
-        });
-        html += '</div>';
-        container.innerHTML = html;
-    } catch(e) {
-        container.innerHTML = window.__t('<div class="graph-placeholder"><div class="icon">❌</div>搜索失败: ')+e.message+'</div>';
+        const grid = document.createElement('div');
+        grid.className = 'memories-grid';
+        for (const item of data.results) {
+            const card = document.createElement('div');
+            card.className = 'memory-card';
+            for (const [style, value] of [['memory-key', item.type],
+                                          ['memory-value', item.content],
+                                          ['memory-meta', item.timestamp]]) {
+                const field = document.createElement('div');
+                field.className = style;
+                field.textContent = typeof value === 'number' && value > 0
+                    ? new Date(value * 1000).toLocaleString() : (value || '');
+                card.appendChild(field);
+            }
+            grid.appendChild(card);
+        }
+        container.replaceChildren(grid);
+    } catch (error) {
+        if (sequence === searchSequence) {
+            container.textContent = label('搜索失败', 'Search failed') + ' ' + error.message;
+        }
     }
 }
 

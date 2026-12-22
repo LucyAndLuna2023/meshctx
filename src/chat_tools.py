@@ -689,6 +689,7 @@ def _maybe_review_memory_file(fp) -> None:
 
     与 _auto_review 同口径（grade=3 保守 + 防抖 1h）；回写失败不影响注入本身。
     """
+    from src.local_store import timestamp, write_json
     try:
         import json as _json2
         import time as _time2
@@ -699,8 +700,8 @@ def _maybe_review_memory_file(fp) -> None:
             return
         m = _json2.loads(fp.read_text(encoding="utf-8"))
         now = _time2.time()
-        last = float(m.get("last_reviewed", 0.0) or 0.0)
-        created = float(m.get("created_at", 0.0) or 0.0)
+        last = timestamp(m.get("last_reviewed"))
+        created = timestamp(m.get("created_at"))
         base = last or created  # 与 _auto_review 的「last_reviewed or created_at」语义对齐（002 非阻塞①）
         if base and now - base < 3600.0:
             return  # 防抖 1h（与 _auto_review 一致）
@@ -717,7 +718,7 @@ def _maybe_review_memory_file(fp) -> None:
         m["last_reviewed"] = now
         m["review_count"] = card.reviews
         m["difficulty"] = round(card.difficulty, 4)
-        fp.write_text(_json2.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json(fp, m)
     except Exception:
         pass  # 复习回写失败不影响记忆注入
 
@@ -732,14 +733,17 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
     import json as _json
     import time as _time
     from pathlib import Path as _Path
-    rows = []  # list[dict]
+    from src.local_store import read_personal, timestamp
+    rows = []
+    seen_values = set()
 
     def _add(key, value, **meta):
         value = str(value or "").strip()
         if not value:
             return
-        if any(r["value"] == value for r in rows):
+        if value in seen_values:
             return
+        seen_values.add(value)
         rows.append({"key": key or "", "value": value, **meta})
 
     # 来源0: 自进化洞见 (Self-Evolution Loop v1 — 本地执行经验统计蒸馏,
@@ -752,15 +756,12 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
         pass
 
     # 来源1: persistent_memory.json（纯文本 entries）
-    mem_file = _Path.home() / ".meshctx" / "persistent_memory.json"
-    if mem_file.exists():
-        try:
-            data = _json.loads(mem_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("entries"):
-                for e in data["entries"]:
-                    _add("", e, importance=0.5, last_reviewed=0.0, created_at=0.0)
-        except Exception:
-            pass
+    try:
+        # Tie-break equal scores by recency for append-only, untimed facts.
+        for e in reversed(read_personal()["entries"]):
+            _add("", e, importance=0.5, last_reviewed=0.0, created_at=0.0)
+    except (OSError, ValueError):
+        pass
 
     # 来源2: memories/*.json（结构化记忆，带 importance/key）
     dirs = base_dirs if base_dirs is not None else _memory_base_paths()
@@ -776,8 +777,8 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
                     m = _json.loads(fp.read_text(encoding="utf-8"))
                     _add(m.get("key", ""), m.get("value") or m.get("content", ""),
                          importance=float(m.get("importance", 0.5) or 0.5),
-                         last_reviewed=float(m.get("last_reviewed", 0.0) or 0.0),
-                         created_at=float(m.get("created_at", 0.0) or 0.0),
+                         last_reviewed=timestamp(m.get("last_reviewed")),
+                         created_at=timestamp(m.get("created_at")),
                          stability=float(m.get("stability", 24.0) or 24.0),
                          schema_layer=m.get("schema_layer") or "episodic",
                          _src=str(fp))
@@ -797,11 +798,17 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
             # 完整 query 命中加权
             return hits + (2 if q and q in hay else 0)
 
-        rows.sort(key=lambda r: (_rel(r), _memory_item_score(r)), reverse=True)
+        for r in rows:
+            r["_hits"] = _rel(r)
+        # Never fill the quota with unrelated episodic memories.
+        rows = [r for r in rows if r["_hits"] or r.get("schema_layer") == "core"
+                or r.get("key") == "self_evolution_insight"]
+        rows.sort(key=lambda r: (r["_hits"], _memory_item_score(r),
+                                 r.get("created_at", 0.0)), reverse=True)
         # P2 复习闭环覆盖面（002 建议②）：注入 top-k 命中条目触发 FSRS 复习（防抖 1h）
         for r in rows[:max_entries]:
             src = r.get("_src")
-            if src and _rel(r) > 0:
+            if src and r["_hits"] > 0:
                 _maybe_review_memory_file(src)
     else:
         rows.sort(key=lambda r: (_memory_item_score(r), r.get("created_at", 0.0)), reverse=True)
@@ -1054,21 +1061,19 @@ def _web_extract(url: str) -> str:
 
 def _save_memory(fact: str) -> str:
     """保存事实到持久化记忆文件"""
-    import json as _json_mem
-    from pathlib import Path as _Path
-    mem_file = _Path.home() / ".meshctx" / "persistent_memory.json"
+    from src.local_store import personal_file, read_personal, write_json, write_lock
+    fact = fact.strip()
+    if not fact:
+        return "记忆保存失败: empty fact"
     try:
-        if mem_file.exists():
-            data = _json_mem.loads(mem_file.read_text(encoding="utf-8"))
-        else:
-            data = {"entries": []}
-        if fact.strip() not in data["entries"]:
-            data["entries"].append(fact.strip())
-            mem_file.parent.mkdir(parents=True, exist_ok=True)
-            mem_file.write_text(_json_mem.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        path = personal_file()
+        with write_lock(path):
+            data = read_personal()
+            if fact in data["entries"]:
+                return f"已存在: {fact}"
+            data["entries"].append(fact)
+            write_json(path, data)
             return f"✅ 已记住: {fact}"
-        else:
-            return f"已存在: {fact}"
     except Exception as e:
         return f"记忆保存失败: {e}"
 

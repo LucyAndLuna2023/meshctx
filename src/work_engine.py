@@ -461,9 +461,14 @@ def run_job(job: WorkJob, report=None) -> WorkJob:
             break
         # max-cost 检查: 达到先落盘再停
         if job.max_cost and job.cost_estimate >= job.max_cost:
-            _log(f"💰 成本上限已达（{job.cost_estimate} token ≥ {job.max_cost}），先落盘再停")
-            save_job(job)
-            break
+            # A budget stop is resumable. Do not mark pending tasks expired or
+            # make another model call to summarize after reaching the limit.
+            job.status = "paused"
+            job.summary = (f"估算成本已达上限（{job.cost_estimate} / {job.max_cost} token）。"
+                           f"可提高预算后继续 meshctx work run --resume {job.id} --max-cost N")
+            _heartbeat(job)
+            _log(job.summary)
+            return job
         _log(f"[{i+1}/{len(job.plan)}] ▶ {task.title}（墙钟 {tw}s）")
         task.started_at = time.time()
         _run_one_task(client, task, wall_clock=tw, heartbeat_cb=lambda: _heartbeat(job))

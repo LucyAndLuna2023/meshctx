@@ -11,6 +11,7 @@ from pathlib import Path
 from jinja2 import Environment, DictLoader, FileSystemLoader, ChoiceLoader
 import logging
 from src.config import get_config_path
+from src.web_assets import ASSET_ROOT
 
 logger = logging.getLogger("meshctx.webui")
 
@@ -3342,13 +3343,13 @@ from src.i18n import t as i18n_t, get_lang as i18n_get_lang, TRANSLATIONS as i18
 _CUSTOM_TEMPLATES = os.environ.get('MESHCTX_CUSTOM_TEMPLATES', '').strip() in ('1', 'true', 'yes')
 if _CUSTOM_TEMPLATES:
     _template_loaders = [
-        FileSystemLoader(os.path.join(os.path.dirname(__file__), '..', 'templates')),
+        FileSystemLoader(str(ASSET_ROOT / "templates")),
         DictLoader(_TEMPLATES),
     ]
 else:
     _template_loaders = [
         DictLoader(_TEMPLATES),
-        FileSystemLoader(os.path.join(os.path.dirname(__file__), '..', 'templates')),
+        FileSystemLoader(str(ASSET_ROOT / "templates")),
     ]
 _jinja_env = Environment(loader=ChoiceLoader(_template_loaders), autoescape=False)
 _jinja_env.globals['t'] = i18n_t
@@ -4866,7 +4867,7 @@ _ICON_SVG = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {siz
 @router.get("/icon-192.png", response_class=Response)
 async def icon_192():
     # 2026-08-25 004meshctx: 品牌 logo 接入 — 返回真实 logo.png (原为 SVG 占位)
-    _static_root = Path(__file__).resolve().parent.parent / "static"
+    _static_root = ASSET_ROOT / "static"
     logo_path = _static_root / "logo.png"
     if logo_path.exists():
         return Response(content=logo_path.read_bytes(), media_type="image/png")
@@ -4879,7 +4880,7 @@ async def icon_192():
 @router.get("/icon-512.png", response_class=Response)
 async def icon_512():
     # 2026-08-25 004meshctx: 品牌 logo 接入
-    _static_root = Path(__file__).resolve().parent.parent / "static"
+    _static_root = ASSET_ROOT / "static"
     logo_path = _static_root / "logo.png"
     if logo_path.exists():
         return Response(content=logo_path.read_bytes(), media_type="image/png")

@@ -134,6 +134,16 @@ jobs:
           --ignore=tests/ui/ --ignore=tests/run_e2e_test.py \
           -o 'addopts=' 2>&1 | tail -30
 
+    - name: Check installed wheel outside checkout
+      run: |
+        set -eu
+        tmp=$(mktemp -d)
+        python -m pip wheel --no-deps -w "$tmp" .
+        python -m pip install --no-deps --target "$tmp/installed" "$tmp"/meshctx-*.whl
+        cp tools/check_installed_wheel.py "$tmp/"
+        cd "$tmp"
+        PYTHONPATH="$tmp/installed" python check_installed_wheel.py
+
   docker:
     runs-on: ubuntu-latest
     needs: test

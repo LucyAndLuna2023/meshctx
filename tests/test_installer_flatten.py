@@ -4,7 +4,7 @@ import os, re, shutil, subprocess, pathlib, tempfile, pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ["install-mac.sh", "install.sh"]
-VERSION = "3.137.23"
+from src import __version__ as VERSION
 
 
 def _flatten_block(script_text):
@@ -98,7 +98,7 @@ def test_staging_zero_sideeffect_on_mismatch(script):
     # 安装根只有用户数据 (无旧 src)
     os.makedirs(os.path.join(inst, "venv"))
     sub = _mk_candidate(inst, "meshctx-wrongver123", "3.100.0")
-    r = _run_flatten(script, inst, "3.137.23")
+    r = _run_flatten(script, inst, VERSION)
     assert r.returncode == 1
     # 零副作用: 候选保留 (未删), 安装根无 src 污染
     assert os.path.isdir(sub), "候选目录不应被删除"
@@ -144,3 +144,46 @@ def test_no_orphan_mv_block():
         assert m, "END FLATTEN 锚未找到"
         tail = m.group(1)
         assert "mv \"${_SUBDIR}\"" not in tail, f"{script}: END FLATTEN 后残留旧 mv 死代码"
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_feature_scan_checks_both_versions(tmp_path, script):
+    root = tmp_path / "home with spaces"
+    alt = pathlib.Path(_mk_candidate(root, "alternative", VERSION))
+    (alt / "pyproject.toml").write_text('version = "3.100.0"\n')
+    assert _run_flatten(script, root).returncode != 0
+    assert alt.is_dir() and not (root / "src").exists()
+    (alt / "pyproject.toml").write_text(f'version = "{VERSION}"\n')
+    assert _run_flatten(script, root).returncode == 0
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_conflict_leaves_metadata_intact(tmp_path, script):
+    source = pathlib.Path(_mk_candidate(tmp_path, "meshctx-sha", VERSION))
+    (tmp_path / "src").write_text("prior")
+    assert _run_flatten(script, tmp_path).returncode != 0
+    assert (tmp_path / "src").read_text() == "prior"
+    assert source.exists() and not (tmp_path / "pyproject.toml").exists()
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_restore_after_mid_merge_error(tmp_path, script, monkeypatch):
+    root = tmp_path / "install"
+    source = pathlib.Path(_mk_candidate(root, "meshctx-source", VERSION))
+    (root / "pyproject.toml").write_text('version = "3.100.0"\n')
+    (source / "config.yaml").write_text("new defaults")
+    (root / "config.yaml").write_text("my config")
+    # Fail only during a switch from the staging directory. Backups remain usable.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import os\nreal = os.replace\n"
+        "def replace(a,b):\n"
+        "    if '/new/src/main.py' in str(a): raise OSError('injected failure')\n"
+        "    return real(a,b)\n"
+        "os.replace = replace\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    result = _run_flatten(script, root)
+    assert result.returncode and "injected failure" in result.stderr
+    assert (root / "pyproject.toml").read_text() == 'version = "3.100.0"\n'
+    assert not (root / "src").exists()
+    assert (root / "config.yaml").read_text() == "my config"
+    assert source.is_dir()

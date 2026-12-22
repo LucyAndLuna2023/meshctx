@@ -520,6 +520,8 @@ def cmd_work(args):
         if not job:
             print(f"任务不存在: {resume_id}（先 meshctx work list）")
             return
+        if max_cost > 0:
+            job.max_cost = max_cost
         print(f"恢复任务 {job.id}: {job.goal}（剩余 {len([t for t in job.plan if t.status == 'pending'])} 个子任务）")
     else:
         if not goal:
@@ -1176,31 +1178,27 @@ def _merge_persistent_entries(items: List[Dict]) -> int:
     返回新增条数。
     """
     import difflib
-    import json as _json
-    from pathlib import Path as _Path
-    mem_file = _Path.home() / ".meshctx" / "persistent_memory.json"
+    from src.local_store import personal_file, read_personal, write_lock, write_json
+    mem_file = personal_file()
     try:
-        if mem_file.exists():
-            data = _json.loads(mem_file.read_text(encoding="utf-8"))
-        else:
-            data = {"entries": []}
-        entries = list(data.get("entries", []))
-        added = 0
-        for it in items:
-            value = it["value"]
-            merged = False
-            for i, ex in enumerate(entries):
-                if ex == value or difflib.SequenceMatcher(None, ex, value).ratio() >= 0.9:
-                    entries[i] = value  # 保留最新
-                    merged = True
-                    break
-            if not merged:
-                entries.append(value)
-                added += 1
-        data["entries"] = entries[-500:]
-        mem_file.parent.mkdir(parents=True, exist_ok=True)
-        mem_file.write_text(_json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        return added
+        with write_lock(mem_file):
+            data = read_personal()
+            entries = list(data.get("entries", []))
+            added = 0
+            for it in items:
+                value = it["value"]
+                merged = False
+                for i, ex in enumerate(entries):
+                    if ex == value or difflib.SequenceMatcher(None, ex, value).ratio() >= 0.9:
+                        entries[i] = value  # 保留最新
+                        merged = True
+                        break
+                if not merged:
+                    entries.append(value)
+                    added += 1
+            data["entries"] = entries[-500:]
+            write_json(mem_file, data)
+            return added
     except Exception:
         return 0
 
@@ -3177,7 +3175,7 @@ def main():
     wk_run.add_argument("goal", nargs="?", help="目标描述")
     wk_run.add_argument("--hours", type=float, default=5.0, help="工作时长上限小时 (默认5)")
     wk_run.add_argument("--retry", type=int, default=3, help="子任务重试次数 (默认3)")
-    wk_run.add_argument("--max-cost", type=int, default=0, help="token 成本上限 (0=不限)")
+    wk_run.add_argument("--max-cost", type=int, default=0, help="估算 token 预算，子任务间检查。0 表示新任务不限，恢复时沿用原值")
     wk_run.add_argument("--resume", default="", help="恢复 job id")
     wk_run.add_argument("-c", "--config")
     wk_ls = wk_sub.add_parser("list", help="列出任务")

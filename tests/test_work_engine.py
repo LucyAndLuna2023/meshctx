@@ -170,6 +170,14 @@ class TestRunJob:
         done = [t for t in job.plan if t.status == "done"]
         assert len(done) == 1
         assert job.cost_estimate >= job.max_cost
+        paused = we.load_job(job.id)
+        assert paused.status == "paused"
+        assert paused.plan[1].status == "pending"
+        assert job.id in {j.id for j in we.recoverable_jobs()}
+        paused.max_cost *= 2
+        we.run_job(paused)
+        assert paused.status == "done"
+        assert [t.attempts for t in paused.plan] == [1, 1]
 
 
 class TestApiErrorTextDetection:

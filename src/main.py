@@ -33,6 +33,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File, WebSocket
 from fastapi.responses import StreamingResponse, JSONResponse, HTMLResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from .web_assets import ASSET_ROOT
 from pydantic import BaseModel
 from src.config import get_config_path
 
@@ -1028,12 +1029,12 @@ async def metrics_middleware(request: Request, call_next):
 if getattr(sys, 'frozen', False):
     _static_dir = Path(sys._MEIPASS) / "static"
 else:
-    _static_dir = Path(__file__).resolve().parent.parent / "static"
+    _static_dir = ASSET_ROOT / "static"
 if _static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
 
 # ─── Getting Started 页面 ────────────────────────────────
-_docs_dir = Path(__file__).resolve().parent.parent / "docs"
+_docs_dir = ASSET_ROOT / "docs"
 
 @app.get("/getting-started")
 async def serve_getting_started():
@@ -1257,9 +1258,9 @@ async def root():
     """服务主页 — 从 static/index.html"""
     import os
     from starlette.responses import HTMLResponse as StarletteHTMLResponse
-    index_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "index.html")
+    index_path = ASSET_ROOT / "static" / "index.html"
     if not os.path.exists(index_path):
-        index_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "docs", "index.html")
+        index_path = ASSET_ROOT / "docs" / "index.html"
     if os.path.exists(index_path):
         with open(index_path, "r", encoding="utf-8") as f:
             resp = HTMLResponse(content=f.read())
@@ -6855,79 +6856,45 @@ async def human_memory_associate(req: Request):
 @app.post("/api/memory/stats")
 async def memory_stats(request: Request):
     """记忆统计信息 — 总数/近7天/按类型分组"""
-    try:
-        from pathlib import Path
-        from datetime import datetime, timedelta
-        import json as _json
+    from .core.auth_v2 import _is_loopback_client
+    from .local_store import local_records, timestamp
+    from starlette.concurrency import run_in_threadpool
+    local = _is_loopback_client(request)
 
-        mem_dir = Path.home() / ".meshctx" / "data" / "memories"
-        if not mem_dir.exists():
-            return {"total": 0, "recent_7d": 0, "by_type": {}}
-
-        files = list(mem_dir.glob("*.json"))
-        total = len(files)
-        cutoff = datetime.now() - timedelta(days=7)
-        recent_7d = 0
-        by_type: Dict[str, int] = {}
-
-        for fp in files:
-            try:
-                with open(fp, encoding="utf-8") as f:
-                    data = _json.load(f)
-                ts = data.get("created_at", "")
-                if ts:
-                    dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f") if "." in ts else datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
-                    if dt >= cutoff:
-                        recent_7d += 1
-                mtype = data.get("type", data.get("key", "default"))
-                by_type[mtype] = by_type.get(mtype, 0) + 1
-            except Exception:
-                continue
-
-        return {"total": total, "recent_7d": recent_7d, "by_type": by_type}
-    except Exception as e:
-        return {"error": str(e)}
+    def compute():
+        import time
+        total = recent = 0
+        cutoff = time.time() - 7 * 86400
+        types = {}
+        for row in local_records(local):
+            total += 1
+            recent += int(timestamp(row["timestamp"]) >= cutoff)
+            kind = row["type"]
+            types[kind] = types.get(kind, 0) + 1
+        return {"total": total, "recent_7d": recent, "by_type": types}
+    return await run_in_threadpool(compute)
 
 
 @app.post("/api/memory/search")
 async def memory_search(request: Request):
-    """搜索记忆 — 按关键词匹配 content/value 字段"""
+    """Search structured records. Only local UI clients can also see personal facts."""
+    from .core.auth_v2 import _is_loopback_client
+    from .local_store import local_records
+    from starlette.concurrency import run_in_threadpool
     try:
         body = await request.json()
-    except Exception:
+    except ValueError:
         raise HTTPException(400, "Invalid JSON body")
-    try:
-        query = body.get("query", "").strip().lower()
-        if not query:
-            raise HTTPException(400, "query required")
+    query = body.get("query") if isinstance(body, dict) else None
+    if not isinstance(query, str) or not query.strip():
+        raise HTTPException(400, "query required")
+    needle = query.strip().casefold()
+    local = _is_loopback_client(request)
 
-        from pathlib import Path
-        import json as _json
-
-        mem_dir = Path.home() / ".meshctx" / "data" / "memories"
-        results = []
-        if not mem_dir.exists():
-            return {"results": []}
-
-        for fp in mem_dir.glob("*.json"):
-            try:
-                with open(fp, encoding="utf-8") as f:
-                    data = _json.load(f)
-                content = (data.get("content", "") or data.get("value", "")).lower()
-                if query in content:
-                    results.append({
-                        "id": data.get("id", fp.stem),
-                        "content": data.get("content", "") or data.get("value", ""),
-                        "timestamp": data.get("created_at", ""),
-                    })
-            except Exception:
-                continue
-
-        return {"results": results}
-    except HTTPException:
-        raise
-    except Exception as e:
-        return {"error": str(e)}
+    def search():
+        return {"results": [r for r in local_records(local)
+                            if needle in r["content"].casefold()]}
+    return await run_in_threadpool(search)
 
 
 @app.post("/api/memory/add")
@@ -6940,8 +6907,8 @@ async def memory_add(request: Request):
     try:
         import uuid
         from pathlib import Path
-        from datetime import datetime
-        import json as _json
+        import time
+        from .local_store import write_json
 
         content = body.get("content", "").strip()
         if not content:
@@ -6952,6 +6919,7 @@ async def memory_add(request: Request):
         mem_dir = Path.home() / ".meshctx" / "data" / "memories"
         mem_dir.mkdir(parents=True, exist_ok=True)
 
+        now = time.time()
         record = {
             "id": mem_id,
             "project_id": "",
@@ -6960,12 +6928,11 @@ async def memory_add(request: Request):
             "content": content,
             "type": mtype,
             "importance": body.get("importance", 0.5),
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f"),
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f"),
+            "created_at": now,
+            "updated_at": now,
         }
 
-        with open(mem_dir / f"{mem_id}.json", "w", encoding="utf-8") as f:
-            _json.dump(record, f, ensure_ascii=False, indent=2)
+        write_json(mem_dir / f"{mem_id}.json", record)
 
         return {"status": "ok", "id": mem_id}
     except HTTPException:

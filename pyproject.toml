@@ -1,6 +1,6 @@
 [project]
 name = "meshctx"
-version = "3.137.23"
+version = "3.137.24"
 description = "World's First Self-Evolving Agent System"
 authors = [{name = "Jason Liu", email = "jason.liu@meshctx.com"}]
 requires-python = ">=3.10"
@@ -31,10 +31,23 @@ meshctx = "src.cli:main"
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["src*", "src.core*"]
-# v3.137.23 (002meshctx F-B): cluster/ 是**集群运维工具**, 不随产品发行物分发 —
+[tool.setuptools]
+packages = ["src", "src.core", "src._assets.templates", "src._assets.static", "src._assets.docs"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"src._assets.templates" = "templates"
+"src._assets.static" = "static"
+"src._assets.docs" = "docs"
+
+[tool.setuptools.package-data]
+src = ["i18n_translations.json"]
+"src.core" = ["templates/*.html"]
+"src._assets.templates" = ["*.html"]
+"src._assets.static" = ["logo.png", "lib/*.js", "lib/*.css"]
+"src._assets.docs" = ["auth.js", "auth.css", "legal-i18n.js", "getting-started.html", "profile.html"]
+
+# v3.137.24 (002meshctx F-B): cluster/ 是**集群运维工具**, 不随产品发行物分发 —
 # 用户可见的 heartbeat/通讯修复不得宣称已进入 deb/tar.gz/wheel。
 # 需要集群能力的使用者请从仓库直接取 cluster/ 目录。
 
