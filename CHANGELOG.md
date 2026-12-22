@@ -5,6 +5,10 @@
 - Package Web UI templates, translations and static resources with the wheel. Check installed routes in CI.
 - Stage Linux and macOS source archives, validate both versions, and restore replaced files on merge errors.
 - Keep pending tasks resumable at the estimated token budget limit.
+- Show the source and revision of local memories. Correct or withdraw a search result with a version check. Suppress exact withdrawn copies during search, prompt assembly and automatic extraction.
+- Keep project facts out of unscoped chat prompts and persist project-memory deletion across restarts.
+- Index text session IDs transactionally, retain earlier messages, support Chinese substrings and avoid duplicate task evaluation after a restart.
+- Restore cache APIs, propagate legacy test failures to pytest, install Chromium in CI and check the revision workflow in the release gate.
 
 ## [v3.137.23] - 2026-11-09 (patch: 002codex v3.137.22 FAIL 清偿 — 真实 tarball 内容识别 + staging 预检)
 

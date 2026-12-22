@@ -48,12 +48,14 @@ if not ok:
 # 3. 定向守门
 r = subprocess.run([sys.executable, "-m", "pytest",
                     "tests/test_task_cards.py", "tests/test_project_integrity.py",
-                    "tests/test_cascade_router.py", "-q", "-o", "addopts="],
+                    "tests/test_cascade_router.py", "tests/test_memory_integration.py",
+                    "tests/test_revision_regressions.py", "-q", "-o", "addopts="],
                    cwd=ROOT, capture_output=True, text=True, timeout=600)
 ok = r.returncode == 0
 tail = (r.stdout or "").strip().splitlines()[-1] if r.stdout else "(无输出)"
 print(f"  [{'✓' if ok else '✗'}] 定向守门: {tail[:70]}")
 if not ok:
+    print((r.stdout or "")[-3000:], (r.stderr or "")[-1000:])
     fail.append(f"定向守门红: {tail[:80]}")
 
 # 4. KNOWN_ISSUES 在位 (仓内台账载体)

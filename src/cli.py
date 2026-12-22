@@ -1178,7 +1178,7 @@ def _merge_persistent_entries(items: List[Dict]) -> int:
     返回新增条数。
     """
     import difflib
-    from src.local_store import personal_file, read_personal, write_lock, write_json
+    from src.local_store import fact_key, personal_file, read_personal, write_lock, write_json
     mem_file = personal_file()
     try:
         with write_lock(mem_file):
@@ -1187,16 +1187,29 @@ def _merge_persistent_entries(items: List[Dict]) -> int:
             added = 0
             for it in items:
                 value = it["value"]
+                if fact_key(value) in data.get("retired", {}):
+                    continue
                 merged = False
                 for i, ex in enumerate(entries):
-                    if ex == value or difflib.SequenceMatcher(None, ex, value).ratio() >= 0.9:
+                    if ex == value:
+                        merged = True
+                        break
+                    # An explicit user edit has precedence over fuzzy extraction.
+                    if fact_key(ex) in data.get("entry_info", {}):
+                        continue
+                    if difflib.SequenceMatcher(None, ex, value).ratio() >= 0.9:
                         entries[i] = value  # 保留最新
                         merged = True
                         break
                 if not merged:
                     entries.append(value)
                     added += 1
-            data["entries"] = entries[-500:]
+            explicit = data.get("entry_info", {})
+            # Cap only automatically extracted facts, never evict a manual edit.
+            keep = {v for v in entries if fact_key(v) in explicit}
+            automatic = [v for v in entries if v not in keep]
+            keep.update(automatic[-500:])
+            data["entries"] = [v for v in entries if v in keep]
             write_json(mem_file, data)
             return added
     except Exception:
@@ -1228,8 +1241,12 @@ def _merge_structured_records(mem_dir, items):
     import json
     import time
     from src.core.memory_hierarchy import HierarchicalMemoryStore, MemoryItem, MemoryLevel
-    from src.local_store import timestamp, write_json
+    from src.local_store import fact_key, read_personal, timestamp, write_json
 
+    retired = read_personal().get("retired", {})
+    items = [it for it in items if fact_key(it["value"]) not in retired]
+    if not items:
+        return 0
     store = HierarchicalMemoryStore()
     originals = {}
     for fp in sorted(mem_dir.glob("*.json")):
@@ -1238,7 +1255,8 @@ def _merge_structured_records(mem_dir, items):
             # The UI and project engine also own files here. Never infer
             # deletion from a parse failure or from a stale directory listing.
             if (not isinstance(m, dict) or m.get("id") != fp.stem
-                    or "level" not in m or m.get("project_id")):
+                    or "level" not in m or m.get("project_id")
+                    or fact_key(str(m.get("value") or m.get("content") or "")) in retired):
                 continue
             normalized = dict(m)
             for field in ("created_at", "last_reviewed", "last_accessed", "next_review"):

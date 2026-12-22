@@ -45,7 +45,13 @@ class CrossPlatformStorage:
         self._save_entity("messages", message.id, message.model_dump())
 
     def save_memory(self, memory):
-        self._save_entity("memories", memory.id, memory.model_dump())
+        from .local_store import write_json, write_lock
+        if (not memory.id or "/" in memory.id or "\\" in memory.id or ":" in memory.id):
+            raise ValueError("Invalid memory ID")
+        folder = self.base_path / "memories"
+        with write_lock(folder / ".records"):
+            write_json(folder / (memory.id + ".json"), memory.model_dump(mode="json"))
+            self.invalidate_index("memories")
 
     def save_agent(self, agent):
         self._save_entity("agents", agent.id, agent.model_dump())

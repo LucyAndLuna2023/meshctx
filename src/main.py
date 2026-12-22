@@ -4356,6 +4356,15 @@ async def usage_reset_api():
     return {"ok": True}
 
 
+def _chat_memory_options(request: Request, body: dict) -> dict:
+    """Only a local chat may select a local project's saved facts."""
+    from .core.auth_v2 import _is_loopback_client
+    if not _is_loopback_client(request):
+        return {"include_memory": False}
+    project = body.get("project_id")
+    return {"project_id": project} if isinstance(project, str) and project else {}
+
+
 @app.post("/api/chat")
 async def api_chat(request: Request):
     """非流式Chat API — 完整工具循环。用于前端chat.html"""
@@ -4423,7 +4432,7 @@ async def api_chat(request: Request):
         # T3 接线（P2-3）：以最后一条 role==user 消息作为 current_query 做相关性检索注入
         #（避免末条是 assistant 时误取；002 fb890903 ①）
         _cur_q = next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
-        msgs.insert(0, {"role": "system", "content": build_system_prompt(current_query=_cur_q)})
+        msgs.insert(0, {"role": "system", "content": build_system_prompt(current_query=_cur_q, **_chat_memory_options(request, body))})
         # v3.132.1: 推理模型语言策略 — user 尾部内嵌英语指令 (system 服从弱, 用户实测流式仍中文)
         try:
             from src.chat_tools import append_language_notice
@@ -4641,7 +4650,7 @@ async def api_chat_stream(request: Request):
 
     # 统一循环(run_agent_loop)负责注入 system 到 messages[0]；与 CLI 共用同一份完整提示词
     # T3 接线（P2-3）：以当前用户消息作为 current_query 做相关性检索注入
-    _full_system_prompt = build_system_prompt(current_query=user_msg)
+    _full_system_prompt = build_system_prompt(current_query=user_msg, **_chat_memory_options(request, body))
     # v3.132.1: 推理模型语言策略 — user 尾部内嵌英语指令 (deepseek-v4-flash 实测 system 服从弱)
     try:
         from src.chat_tools import append_language_notice
@@ -6892,8 +6901,8 @@ async def memory_search(request: Request):
     local = _is_loopback_client(request)
 
     def search():
-        return {"results": [r for r in local_records(local)
-                            if needle in r["content"].casefold()]}
+        return {"results": [dict(r, editable=local and not r["project_id"])
+                            for r in local_records(local) if needle in r["content"].casefold()]}
     return await run_in_threadpool(search)
 
 
@@ -6903,7 +6912,7 @@ async def memory_add(request: Request):
     import math
     import time
     import uuid
-    from .local_store import write_json
+    from .local_store import fact_key, read_personal, write_json, write_lock
     from starlette.concurrency import run_in_threadpool
 
     try:
@@ -6932,52 +6941,71 @@ async def memory_add(request: Request):
         "created_at": now, "updated_at": now,
     }
     file = Path.home() / ".meshctx" / "data" / "memories" / f"{mem_id}.json"
-    await run_in_threadpool(write_json, file, record)
+    def store():
+        with write_lock(file.parent / ".records"):
+            if fact_key(content) in read_personal().get("retired", {}):
+                raise HTTPException(409, "This fact has been withdrawn")
+            write_json(file, record)
+    await run_in_threadpool(store)
     return {"status": "ok", "id": mem_id}
 
 
-@app.get("/api/memory/graph")
-async def memory_graph():
-    """记忆图谱 — 构建节点与边的关系图"""
+@app.post("/api/memory/revise")
+async def memory_revise(request: Request):
+    """Edit a local search result or explicitly withdraw it, using its version."""
+    from .core.auth_v2 import _is_loopback_client
+    from .local_store import RevisionConflict, revise_local
+    from starlette.concurrency import run_in_threadpool
+    if not _is_loopback_client(request):
+        raise HTTPException(403, "Local client required")
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Same origin required")
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "JSON required")
     try:
-        from pathlib import Path
-        import json as _json
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid JSON body")
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) and body[k].strip()
+                                             for k in ("id", "version")):
+        raise HTTPException(400, "ID and version required")
+    if body.get("action") == "withdraw" and "content" not in body:
+        content = None
+    elif body.get("action") == "replace" and isinstance(body.get("content"), str) and body["content"].strip():
+        content = body["content"].strip()
+    else:
+        raise HTTPException(400, "Specify replace with content, or withdraw without content")
+    try:
+        return await run_in_threadpool(revise_local, body["id"], body["version"], content)
+    except RevisionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "Memory storage unavailable") from exc
 
-        mem_dir = Path.home() / ".meshctx" / "data" / "memories"
+
+@app.get("/api/memory/graph")
+async def memory_graph(request: Request):
+    """Build the graph from the same live facts as the search view."""
+    from .local_store import local_records
+    from .core.auth_v2 import _is_loopback_client
+    from starlette.concurrency import run_in_threadpool
+    local = _is_loopback_client(request)
+
+    def graph():
         nodes = []
         edges = []
-        if not mem_dir.exists():
-            return {"nodes": [], "edges": []}
-
-        type_groups: Dict[str, list] = {}
-        all_items = []
-
-        for fp in mem_dir.glob("*.json"):
-            try:
-                with open(fp, encoding="utf-8") as f:
-                    data = _json.load(f)
-                mtype = data.get("type", data.get("key", "default"))
-                node = {
-                    "id": data.get("id", fp.stem),
-                    "label": (data.get("content", "") or data.get("value", ""))[:60],
-                    "type": mtype,
-                    "created_at": data.get("created_at", ""),
-                }
-                nodes.append(node)
-                type_groups.setdefault(mtype, []).append(node["id"])
-                all_items.append((node["id"], mtype))
-            except Exception:
-                continue
-
-        # 同类型记忆建立边
-        for mtype, ids in type_groups.items():
-            for i in range(len(ids)):
-                for j in range(i + 1, min(len(ids), i + 5)):
-                    edges.append({"source": ids[i], "target": ids[j], "relation": mtype})
-
+        groups = {}
+        for row in local_records(local):
+            kind = row["type"]
+            nodes.append({"id": row["id"], "label": row["content"][:60],
+                          "type": kind, "created_at": row["timestamp"]})
+            group = groups.setdefault((row["project_id"], kind), [])
+            for other in group[-4:]:
+                edges.append({"source": other, "target": row["id"], "relation": kind})
+            group.append(row["id"])
         return {"nodes": nodes, "edges": edges}
-    except Exception as e:
-        return {"error": str(e)}
+    return await run_in_threadpool(graph)
 
 
 # ═══════════════════════════════════════════════════════════

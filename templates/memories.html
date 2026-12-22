@@ -15,6 +15,9 @@
 .mem-search input { flex:1; padding:10px 14px; background:var(--surface); border:1px solid var(--border); border-radius:10px; color:var(--text); font-size:13px; }
 .mem-search input:focus { outline:none; border-color:var(--accent); }
 .mem-search button { padding:10px 20px; background:var(--accent); color:#fff; border:none; border-radius:10px; cursor:pointer; font-weight:600; }
+.memory-edit { width:100%; min-height:5em; resize:vertical; padding:8px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; font:inherit; }
+.memory-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.memory-feedback { font-size:13px; color:var(--danger, #b34328); }
 /* ── 图谱占位 ── */
 .graph-placeholder { text-align:center; padding:60px 20px; color:var(--muted); }
 .graph-placeholder .icon { font-size:48px; margin-bottom:12px; }
@@ -102,6 +105,73 @@ function switchMemTab(name) {
 
 // ═══ 记忆搜索 ═══
 let searchSequence = 0;
+function addMemoryActions(card, item) {
+    const actions = document.createElement('div');
+    actions.className = 'memory-actions';
+    const feedback = document.createElement('div');
+    feedback.className = 'memory-feedback';
+    feedback.setAttribute('role', 'alert');
+    const value = card.querySelector('.memory-value');
+    const editor = document.createElement('textarea');
+    editor.className = 'memory-edit';
+    editor.setAttribute('aria-label', window.__t('memory_edit'));
+    editor.hidden = true;
+    card.append(editor, actions, feedback);
+    function button(key, fn, danger = false) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'btn btn-xs ' + (danger ? 'btn-danger' : 'btn-outline');
+        el.dataset.action = key;
+        el.textContent = window.__t(key);
+        el.onclick = fn;
+        actions.appendChild(el);
+        return el;
+    }
+    function edit(active) {
+        actions.replaceChildren();
+        feedback.textContent = '';
+        editor.hidden = !active;
+        value.hidden = active;
+        if (active) {
+            editor.value = item.content;
+            const save = button('memory_save', () => submit('replace'));
+            editor.oninput = () => {
+                save.disabled = !editor.value.trim() || editor.value.trim() === item.content;
+            };
+            editor.oninput();
+            button('memory_cancel', () => edit(false));
+            editor.focus();
+        } else {
+            button('memory_edit', () => edit(true));
+            button('memory_withdraw', () => {
+                if (window.confirm(window.__t('memory_withdraw_confirm'))) submit('withdraw');
+            }, true);
+        }
+    }
+    async function submit(action) {
+        const body = {id: item.id, version: item.version, action};
+        if (action === 'replace') body.content = editor.value.trim();
+        for (const el of actions.children) el.disabled = true;
+        editor.disabled = true;
+        try {
+            const resp = await fetch('/api/memory/revise', {
+                method: 'POST', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify(body)
+            });
+            if (!resp.ok) {
+                feedback.textContent = window.__t(resp.status === 409 ? 'memory_refresh' : 'memory_failed');
+                return;
+            }
+            if (card.isConnected) await searchMemories();
+        } catch (error) {
+            feedback.textContent = window.__t('memory_failed');
+        } finally {
+            editor.disabled = false;
+            for (const el of actions.children) el.disabled = false;
+        }
+    }
+    edit(false);
+}
 async function searchMemories() {
     const sequence = ++searchSequence;
     const q = document.getElementById('memSearchInput').value.trim();
@@ -136,6 +206,12 @@ async function searchMemories() {
                     ? new Date(value * 1000).toLocaleString() : (value || '');
                 card.appendChild(field);
             }
+            const origin = document.createElement('div');
+            origin.className = 'memory-meta';
+            origin.textContent = [window.__t('memory_' + item.origin), item.project_id,
+                                  'v' + item.revision].filter(Boolean).join(' · ');
+            card.appendChild(origin);
+            if (item.editable) addMemoryActions(card, item);
             grid.appendChild(card);
         }
         container.replaceChildren(grid);

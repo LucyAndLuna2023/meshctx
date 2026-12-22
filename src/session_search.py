@@ -113,7 +113,7 @@ class FTS5SessionSearch:
         """ + filters + " ORDER BY score, s.timestamp DESC LIMIT ?"
         phrase = '"' + query.replace('"', '""') + '"'
         rows = self._conn.execute(sql, (phrase, *bounds, limit))
-        results = [SearchResult(sid, title, text or title, round(-rank, 6), ts, "fts5")
+        results = [SearchResult(sid, title, text or title, round(-rank / (1 + abs(rank)), 8), ts, "fts5")
                    for sid, title, ts, text, rank in rows]
         if len(results) < limit and re.search(r"[\u3400-\u9fff]", query):
             # Supplement literal Chinese substrings, e.g. 部署 inside 部署项目.

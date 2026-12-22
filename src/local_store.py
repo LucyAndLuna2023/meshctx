@@ -1,6 +1,8 @@
 """Atomic local JSON files. All writers of a shared file must use the same lock."""
 from contextlib import contextmanager
 from datetime import datetime
+import hashlib
+import time
 import math
 import json
 import os
@@ -68,31 +70,120 @@ def read_personal():
         raise ValueError("Invalid persistent memory")
     if not all(isinstance(item, str) for item in data["entries"]):
         raise ValueError("Invalid personal memory entry")
+    for field in ("entry_info", "retired"):
+        if not isinstance(data.get(field, {}), dict):
+            raise ValueError("Invalid personal memory metadata")
+    if any(not isinstance(row, dict) or not isinstance(row.get("revision", 1), int)
+           for row in data.get("entry_info", {}).values()):
+        raise ValueError("Invalid personal memory metadata")
     return data
 
 
-def local_records(include_personal):
-    """Local search and counts. Keep explicit MCP namespaces separate."""
-    import hashlib
+def fact_key(content):
+    """Fingerprint a local fact for exact-match retirement, never fuzzy deletion."""
+    return hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
+
+
+def add_personal(data, content, *, previous=None):
+    """Record metadata without changing the legacy list-of-strings format."""
+    key = fact_key(content)
+    now = time.time()
+    metadata = {
+        "id": previous["id"] if previous else "personal-" + key,
+        "revision": previous["revision"] + 1 if previous else 1,
+        "origin": previous["origin"] if previous else "chat",
+        "type": previous["type"] if previous else "personal",
+        "updated_at": now,
+    }
+    data.setdefault("entry_info", {})[key] = metadata
+    data["entries"].append(content)
+    return metadata
+
+
+def _row(content, identifier, kind, source, when, revision=1, project_id=""):
+    # Optimistic concurrency token changes on every revision, including A → B → A.
+    version = fact_key(json.dumps([identifier, revision, content, when, source], ensure_ascii=False))
+    return {"id": identifier, "content": content, "type": kind, "origin": source,
+            "timestamp": when, "revision": revision, "version": version, "project_id": project_id}
+
+
+def local_records(include_personal, *, snapshot=None):
+    """Effective local view. Retirements never apply to project-owned records."""
+    data = read_personal() if snapshot is None else snapshot
+    retired = data.get("retired", {})
     seen = set()
+    if include_personal:
+        for value in reversed(data["entries"]):
+            content = value.strip()
+            if not content or ("", content) in seen:
+                continue
+            key = fact_key(content)
+            info = data.get("entry_info", {}).get(key, {})
+            if key in retired and info.get("revision", 0) <= 1:
+                continue
+            seen.add(("", content))
+            yield _row(content, info.get("id") or "personal-" + key,
+                       info.get("type", "personal"), info.get("origin", "chat"),
+                       info.get("updated_at", ""), info.get("revision", 1))
+
     folder = Path.home() / ".meshctx" / "data" / "memories"
     for path in sorted(folder.glob("*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(record, dict):
+            if not isinstance(record, dict) or is_archived(record):
                 continue
             content = str(record.get("value") or record.get("content") or "").strip()
-            if content and content not in seen:
-                seen.add(content)
-                yield {"id": record.get("id") or path.stem, "content": content,
-                       "type": str(record.get("type") or record.get("key") or "default"),
-                       "timestamp": record.get("created_at") or ""}
+            project = str(record.get("project_id") or "")
+            if not content or (project, content) in seen:
+                continue
+            if not project and retired and fact_key(content) in retired:
+                continue
+            seen.add((project, content))
+            yield _row(content, str(record.get("id") or path.stem),
+                       str(record.get("type") or record.get("key") or "default"),
+                       "project" if project else "local",
+                       record.get("updated_at") or record.get("created_at") or "",
+                       project_id=project)
         except (OSError, ValueError):
             continue
-    if include_personal:
-        for content in reversed(read_personal()["entries"]):
-            content = content.strip()
-            if content and content not in seen:
-                seen.add(content)
-                yield {"id": "personal-" + hashlib.sha256(content.encode()).hexdigest(),
-                       "content": content, "type": "personal", "timestamp": ""}
+
+
+def is_archived(record):
+    return record.get("level") in (4, "4", "ARCHIVAL", "L4")
+
+
+class RevisionConflict(Exception):
+    """The client must refresh the current record before submitting an edit."""
+
+
+def revise_local(identifier, version, replacement):
+    """Atomically supersede or withdraw an exact personal fact.
+
+    The personal snapshot is the commit point. Legacy source files remain
+    available for recovery. Both search and prompt building consult retired
+    fingerprints, so automatic extraction cannot reinstate a superseded copy.
+    """
+    path = personal_file()
+    folder = path.parent / "data" / "memories"
+    with write_lock(folder / ".records"), write_lock(path):
+        data = read_personal()
+        current = None
+        for row in local_records(True, snapshot=data):
+            if row["project_id"]:
+                continue
+            if row["id"] == identifier and row["version"] == version:
+                current = row
+            if row["content"] == replacement:
+                raise RevisionConflict("This fact already exists")
+        if current is None:
+            raise RevisionConflict("Record changed or unavailable. Search again.")
+        old = current["content"]
+        key = fact_key(old)
+        data["entries"] = [value for value in data["entries"] if value.strip() != old]
+        data.get("entry_info", {}).pop(key, None)
+        data.setdefault("retired", {})[key] = time.time()
+        if replacement is not None:
+            add_personal(data, replacement, previous=current)
+        write_json(path, data)
+        return {"id": identifier, "revision": current["revision"] + 1,
+                "status": "revised" if replacement is not None else "withdrawn"}

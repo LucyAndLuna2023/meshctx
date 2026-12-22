@@ -3779,6 +3779,9 @@ async def memories_overview(request: Request):
 
 @router.post("/memories/{memory_id}/delete")
 async def delete_memory_ui(request: Request, memory_id: str):
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        return HTMLResponse("Same origin required", status_code=403)
     # 先尝试旧引擎删除
     engine = _engine(request)
     deleted = engine.delete_memory(memory_id)

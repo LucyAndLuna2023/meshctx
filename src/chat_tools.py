@@ -724,7 +724,8 @@ def _maybe_review_memory_file(fp) -> None:
         pass  # 复习回写失败不影响记忆注入
 
 
-def _collect_memory_entries(current_query: str = None, base_dirs: list = None, max_entries: int = 30):
+def _collect_memory_entries(current_query: str = None, base_dirs: list = None,
+                            max_entries: int = 30, *, project_id: str = None):
     """T3: 检索式记忆注入 — 收集记忆条目并按 importance×retention 排序。
 
     - current_query 存在时：关键词相关性优先（top_k 检索，中英文均支持）
@@ -733,7 +734,7 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
     """
     import json as _json
     from pathlib import Path as _Path
-    from src.local_store import read_personal, timestamp
+    from src.local_store import read_personal, timestamp, fact_key, is_archived
     rows = []
     seen_values = set()
 
@@ -757,11 +758,18 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
 
     # 来源1: persistent_memory.json（纯文本 entries）
     try:
-        # Tie-break equal scores by recency for append-only, untimed facts.
-        for e in reversed(read_personal()["entries"]):
-            _add("", e, importance=0.5, last_reviewed=0.0, created_at=0.0)
-    except (OSError, ValueError):
-        pass
+        personal = read_personal()
+        retired = personal.get("retired", {})
+        for e in reversed(personal["entries"]):
+            key = fact_key(e)
+            info = personal.get("entry_info", {}).get(key, {})
+            if key in retired and info.get("revision", 0) <= 1:
+                continue
+            _add("", e, importance=0.5, last_reviewed=0.0,
+                 created_at=timestamp(info.get("updated_at")))
+    except (OSError, ValueError, TypeError):
+        # Without the retirement list we cannot safely inject older copies.
+        return []
 
     # 来源2: memories/*.json（结构化记忆，带 importance/key）
     dirs = base_dirs if base_dirs is not None else _memory_base_paths()
@@ -775,7 +783,13 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
             for fp in sorted(mem_dir.glob("*.json")):
                 try:
                     m = _json.loads(fp.read_text(encoding="utf-8"))
-                    _add(m.get("key", ""), m.get("value") or m.get("content", ""),
+                    owner = m.get("project_id")
+                    if (owner and owner != project_id) or is_archived(m):
+                        continue
+                    text = m.get("value") or m.get("content", "")
+                    if not owner and retired and fact_key(str(text)) in retired:
+                        continue
+                    _add(m.get("key", ""), text,
                          importance=float(m.get("importance", 0.5) or 0.5),
                          last_reviewed=timestamp(m.get("last_reviewed")),
                          created_at=timestamp(m.get("created_at")),
@@ -817,7 +831,8 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
 
 
 def build_system_prompt(project_dir: str = None, include_memory: bool = True,
-                        current_query: str = None, ui_lang: str = None) -> str:
+                        current_query: str = None, ui_lang: str = None,
+                        *, project_id: str = None) -> str:
     # ui_lang 形参保留 (v3.131.13 历史 API 兼容; v3.131.14 起语言策略=统一英语,
     # 该参数无行为影响 — 002meshctx round46 P3-C 口径记录)
     """CLI 与 UI 共用的完整系统提示词 — 保证两端逐字一致。
@@ -853,13 +868,13 @@ def build_system_prompt(project_dir: str = None, include_memory: bool = True,
     # SMA Phase 3: 轨迹过程记忆注入 (空返回空串, 零注入零行为变化; 本地零依赖)
     try:
         from src.trajectories import build_injection as _build_inj
-        _traj = _build_inj(current_query or "", top_k=2)  # owner 缺省 _identity (004 修复)
+        _traj = _build_inj(current_query or "", top_k=2) if include_memory else ""  # owner 缺省 _identity (004 修复)
         if _traj:
             parts.append(_traj)
     except Exception:
         pass
     if include_memory:
-        entries = _collect_memory_entries(current_query=current_query, max_entries=30)
+        entries = _collect_memory_entries(current_query=current_query, max_entries=30, project_id=project_id)
         if entries:
             parts.append("\n\n## 🔒 持久化记忆（跨会话保留）\n\n")
             parts.append("\n".join(f"- {e}" for e in entries))
@@ -1061,7 +1076,7 @@ def _web_extract(url: str) -> str:
 
 def _save_memory(fact: str) -> str:
     """保存事实到持久化记忆文件"""
-    from src.local_store import personal_file, read_personal, write_json, write_lock
+    from src.local_store import add_personal, fact_key, personal_file, read_personal, write_json, write_lock
     fact = fact.strip()
     if not fact:
         return "记忆保存失败: empty fact"
@@ -1071,7 +1086,9 @@ def _save_memory(fact: str) -> str:
             data = read_personal()
             if fact in data["entries"]:
                 return f"已存在: {fact}"
-            data["entries"].append(fact)
+            if fact_key(fact) in data.get("retired", {}):
+                return "该事实已撤回，未自动恢复"
+            add_personal(data, fact)
             write_json(path, data)
             return f"✅ 已记住: {fact}"
     except Exception as e:

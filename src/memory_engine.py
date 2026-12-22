@@ -408,19 +408,30 @@ class MemoryEngine:
                 break
 
     def get_memories(self, project_id: str) -> List[Memory]:
-        """获取项目的所有记忆（内存优先）"""
-        self._ensure_memories_loaded()
-        in_memory = [m for m in self.memories.values()
-                     if m.project_id == project_id]
-        if in_memory:
-            return in_memory
-        return self.storage.get_project_memories(project_id)
+        """Use the invalidatable storage index so a second client sees deletions."""
+        return self.storage.get_project_memories(project_id) if project_id else []
 
     def delete_memory(self, memory_id: str) -> bool:
-        if memory_id not in self.memories:
+        """Delete only an owned project record, never another format in the directory."""
+        from .local_store import write_lock
+        import re
+        if not isinstance(memory_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", memory_id):
             return False
-        del self.memories[memory_id]
-        return True
+        folder = self.storage.base_path / "memories"
+        path = folder / (memory_id + ".json")
+        with write_lock(folder / ".records"):
+            if path.is_symlink():
+                return False
+            try:
+                record = Memory.model_validate_json(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                return False
+            if record.id != memory_id or not record.project_id:
+                return False
+            if not self.storage.delete_entity("memories", memory_id):
+                return False
+            self.memories.pop(memory_id, None)
+            return True
 
     # ── 助手管理 ──────────────────────────────────────────────
 

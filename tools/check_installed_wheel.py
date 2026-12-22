@@ -31,7 +31,18 @@ def check():
         rows = client.post("/api/memory/search", json={"query": q}).json()["results"]
         assert len(rows) == 1 and q in rows[0]["content"]
         assert q in build_system_prompt(current_query=q)
-    print(src.__version__, "wheel routes, resources, i18n and recall OK")
+        original = rows[0]
+        body = dict(id=original["id"], version=original["version"], action="replace", content=q+" Sunday")
+        client.post("/api/memory/revise", json=body).raise_for_status()
+        assert client.post("/api/memory/revise", json=body).status_code == 409
+        updated, = client.post("/api/memory/search", json={"query": q}).json()["results"]
+        assert updated["id"] == original["id"] and updated["revision"] == 2
+        prompt = build_system_prompt(current_query=q)
+        assert q+" Sunday" in prompt and original["content"] not in prompt
+        client.post("/api/memory/revise", json=dict(
+            id=updated["id"], version=updated["version"], action="withdraw")).raise_for_status()
+        assert q+" Sunday" not in build_system_prompt(current_query=q)
+    print(src.__version__, "wheel routes, resources, i18n, recall, revision and withdrawal OK")
 
 
 if __name__ == "__main__":

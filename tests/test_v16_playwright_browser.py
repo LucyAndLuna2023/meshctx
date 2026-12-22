@@ -38,9 +38,29 @@ def _t(name):
 
 
 # ═══════════════════════════════════════════════════════════
-# 1. Health endpoint via HTTPX (no browser needed, fast)
+# Browser integration tests
 # ═══════════════════════════════════════════════════════════
 
+def _requires_chromium(fn):
+    """Local installs may omit a browser. CI installs it and must actually run."""
+    if __name__ == "__main__" or os.environ.get("CI"):
+        return fn
+    import pytest
+    return pytest.mark.usefixtures("_chromium_binary")(fn)
+
+
+if __name__ != "__main__":
+    import pytest
+
+    @pytest.fixture(scope="module")
+    def _chromium_binary():
+        api = pytest.importorskip("playwright.sync_api")
+        with api.sync_playwright() as pw:
+            if not os.path.isfile(pw.chromium.executable_path):
+                pytest.skip("Chromium missing. Run python -m playwright install chromium")
+
+
+@_requires_chromium
 @_t("Playwright: health endpoint returns 200 via browser")
 async def test_playwright_health():
     """Start a lightweight FastAPI app and test /health with Playwright"""
@@ -127,6 +147,7 @@ async def test_playwright_health():
             await asyncio.sleep(0.3)
 
 
+@_requires_chromium
 @_t("Playwright: BrowserTool navigate + snapshot")
 async def test_playwright_browser_tool():
     """Test BrowserTool from src.browser_tool with minimal server"""
@@ -187,21 +208,25 @@ async def test_playwright_browser_tool():
             await asyncio.sleep(0.3)
 
 
+@_requires_chromium
 @_t("Playwright: BrowserTool error handling for invalid URL")
 async def test_playwright_browser_tool_error():
     """BrowserTool gracefully handles navigation errors"""
     from src.browser_tool import BrowserTool
 
+    from playwright.async_api import Error
     tool = BrowserTool()
     try:
-        # This should throw a connection error - test the tool handles it
         await tool.navigate("http://127.0.0.1:1/nonexistent")
-    except Exception:
-        pass  # Expected
+    except Error as exc:
+        assert "ERR_UNSAFE_PORT" in str(exc) or "ERR_CONNECTION_REFUSED" in str(exc)
+    else:
+        raise AssertionError("An invalid endpoint unexpectedly loaded")
     finally:
         await tool.close()
 
 
+@_requires_chromium
 @_t("Playwright: BrowserTool navigate to real external page")
 async def test_playwright_browser_tool_navigate():
     """Test BrowserTool with a real page (httpbin.org or fallback to local)"""
@@ -300,6 +325,7 @@ async def main():
         test_playwright_health,
         test_playwright_browser_tool,
         test_playwright_browser_tool_navigate,
+        test_playwright_browser_tool_error,
         test_playwright_httpx_health,
     ]
     for t in tests:
