@@ -25,7 +25,7 @@ import signal
 import shlex
 import subprocess
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -225,16 +225,21 @@ def _load_api_keys_on_startup():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """v1.5.25: 迁移至 lifespan — 替换已弃用的 on_event"""
+    """Keep the service's address-space limit local to its lifetime."""
+    with _service_memory_limit():
+        async with _run_services(app):
+            yield
+
+
+@asynccontextmanager
+async def _run_services(app: FastAPI):
+    """Start the app and stop its background services on normal shutdown."""
     global _kernel, _memory_engine
 
     # ── Startup ──
     logger.info("═══════════════════════════════════════════")
     logger.info("  meshctx v1.0 启动中...")
     logger.info("═══════════════════════════════════════════")
-
-    # 审计修复 (2026-08-15): 内存限制从模块顶层移至此处 — 服务启动时才设置 (功能保留)
-    _setup_memory_limit()
 
     # 002meshctx round61 P2-C: SIGSEGV/SIGBUS 运行期保护 — 模块级注册带主线程守卫。
     # 诚实口径 (codex round64 P1-B): uvicorn 生产形态 lifespan 多跑在 worker 线程,
@@ -646,6 +651,35 @@ _IS_MACOS = sys.platform == "darwin"
 _IS_WINDOWS = sys.platform == "win32"
 
 
+_memory_limit_lock = threading.Lock()
+_limit_users = 0
+_saved_limit = None
+
+
+@contextmanager
+def _service_memory_limit():
+    """The limit is process-wide, so nested app lifetimes must share ownership."""
+    global _limit_users, _saved_limit
+    with _memory_limit_lock:
+        if not _limit_users:
+            _saved_limit = _setup_memory_limit()
+        _limit_users += 1
+    try:
+        yield
+    finally:
+        with _memory_limit_lock:
+            _limit_users -= 1
+            if not _limit_users and _saved_limit is not None:
+                original, applied = _saved_limit
+                _saved_limit = None
+                try:
+                    # Do not undo a later limit imposed by the embedding host.
+                    if resource.getrlimit(resource.RLIMIT_AS) == applied:
+                        resource.setrlimit(resource.RLIMIT_AS, original)
+                except (OSError, ValueError) as exc:
+                    logger.warning("Failed to restore host memory limit: %s", exc)
+
+
 def _setup_memory_limit():
     """Platform-aware memory soft limit.
 
@@ -657,10 +691,15 @@ def _setup_memory_limit():
 
     if _IS_LINUX or _IS_MACOS:
         try:
-            _, hard = resource.getrlimit(resource.RLIMIT_AS)
-            resource.setrlimit(resource.RLIMIT_AS, (soft_bytes, hard))
+            original = resource.getrlimit(resource.RLIMIT_AS)
+            soft, hard = original
+            if soft != resource.RLIM_INFINITY and soft <= soft_bytes:
+                return None
+            applied = (soft_bytes, hard)
+            resource.setrlimit(resource.RLIMIT_AS, applied)
             logger.info(f"Memory soft limit: {MEMORY_SOFT_MB}MB "
                        f"(RLIMIT_AS, {sys.platform})")
+            return original, applied
         except Exception as e:
             logger.warning(f"RLIMIT_AS not available on {sys.platform}: {e}")
     elif _IS_WINDOWS:

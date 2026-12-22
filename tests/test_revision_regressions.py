@@ -115,3 +115,48 @@ def test_caches_eviction_and_cross_process_persistence(tmp_path):
                     "import sys; from src.core.performance import L2FileCache; "
                     "assert L2FileCache(sys.argv[1]).get('nested/key') == [7, 8]",
                     str(tmp_path)], check=True, timeout=30)
+
+
+def test_memory_limit_is_scoped_and_respects_external_changes(monkeypatch):
+    from types import SimpleNamespace
+    from src import main
+    gb = 1024 ** 3
+    state = [(-1, -1)]
+    api = SimpleNamespace(RLIMIT_AS=9, RLIM_INFINITY=-1,
+                          getrlimit=lambda key: state[0],
+                          setrlimit=lambda key, limits: state.__setitem__(0, limits))
+    monkeypatch.setattr(main, "resource", api)
+    monkeypatch.setattr(main, "_IS_LINUX", True)
+    monkeypatch.setattr(main, "MEMORY_SOFT_MB", 8192)
+    monkeypatch.setattr(main, "_limit_users", 0)
+    monkeypatch.setattr(main, "_saved_limit", None)
+    with pytest.raises(RuntimeError, match="simulated"):
+        with main._service_memory_limit():
+            assert state[0] == (8 * gb, -1)
+            with main._service_memory_limit():
+                assert state[0] == (8 * gb, -1)
+            assert state[0] == (8 * gb, -1)
+            raise RuntimeError("simulated startup failure")
+    assert state[0] == (-1, -1)
+    state[0] = (4 * gb, -1)
+    with main._service_memory_limit():
+        assert state[0] == (4 * gb, -1)
+    state[0] = (-1, -1)
+    with main._service_memory_limit():
+        state[0] = (2 * gb, -1)
+    assert state[0] == (2 * gb, -1)
+
+
+def test_memory_limit_subprocess_lifetime():
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("Unix address-space limit")
+    subprocess.run([sys.executable, "-c", """
+import resource
+from src.main import _service_memory_limit
+old = resource.getrlimit(resource.RLIMIT_AS)
+with _service_memory_limit():
+    during = resource.getrlimit(resource.RLIMIT_AS)
+    if old[0] != resource.RLIM_INFINITY:
+        assert during[0] <= old[0]
+assert resource.getrlimit(resource.RLIMIT_AS) == old
+"""], timeout=60, check=True)
