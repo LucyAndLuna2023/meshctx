@@ -265,7 +265,16 @@ async def test_behavior_adjustment():
 @_test("任务分解 DAG")
 async def test_task_decomposition():
     from src.core.orchestrator import TaskDecomposer, AgentRole
-    dag = TaskDecomposer().decompose("first build meshctx, then deploy to server")
+    from src.core.resource_manager import get_resource_manager
+    from unittest.mock import patch
+    import pytest
+    # Only control the load probe. Exercise the real admission check both ways.
+    manager = get_resource_manager()
+    with patch.object(manager.healer, "should_throttle", return_value=True):
+        with pytest.raises(RuntimeError, match="System overloaded"):
+            TaskDecomposer().decompose("deploy to server")
+    with patch.object(manager.healer, "should_throttle", return_value=False):
+        dag = TaskDecomposer().decompose("first build meshctx, then deploy to server")
     assert dag.stats()["pending"] == 2
     first, second = dag.topological_order()
     assert dag.nodes[second].dependencies == {first}
