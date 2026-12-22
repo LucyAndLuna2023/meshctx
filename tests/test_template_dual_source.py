@@ -56,3 +56,9 @@ def test_base_no_hardcoded_dark_border_in_html_preview():
     assert "border-top:1px solid #30363d" not in e
     assert "border-top:1px solid var(--border)" in f
     assert "border-top:1px solid var(--border)" in e
+
+
+def test_shared_pages_allow_absent_chat_card():
+    for html in _both_sources():
+        assert "chatCard.addEventListener(" not in html
+        assert "chatCard?.addEventListener('drop'" in html

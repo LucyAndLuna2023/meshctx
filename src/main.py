@@ -6900,45 +6900,40 @@ async def memory_search(request: Request):
 @app.post("/api/memory/add")
 async def memory_add(request: Request):
     """添加记忆 — 追加到 ~/.meshctx/data/memories/"""
+    import math
+    import time
+    import uuid
+    from .local_store import write_json
+    from starlette.concurrency import run_in_threadpool
+
     try:
         body = await request.json()
-    except Exception:
+    except ValueError:
         raise HTTPException(400, "Invalid JSON body")
+    content = body.get("content") if isinstance(body, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise HTTPException(400, "content required")
+    content = content.strip()
+    mtype = body.get("type", "general")
+    if not isinstance(mtype, str):
+        raise HTTPException(400, "Invalid memory type")
     try:
-        import uuid
-        from pathlib import Path
-        import time
-        from .local_store import write_json
+        importance = float(body.get("importance", 0.5))
+        if not math.isfinite(importance):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(400, "Invalid importance")
 
-        content = body.get("content", "").strip()
-        if not content:
-            raise HTTPException(400, "content required")
-
-        mtype = body.get("type", "general")
-        mem_id = str(uuid.uuid4())
-        mem_dir = Path.home() / ".meshctx" / "data" / "memories"
-        mem_dir.mkdir(parents=True, exist_ok=True)
-
-        now = time.time()
-        record = {
-            "id": mem_id,
-            "project_id": "",
-            "key": mtype,
-            "value": content,
-            "content": content,
-            "type": mtype,
-            "importance": body.get("importance", 0.5),
-            "created_at": now,
-            "updated_at": now,
-        }
-
-        write_json(mem_dir / f"{mem_id}.json", record)
-
-        return {"status": "ok", "id": mem_id}
-    except HTTPException:
-        raise
-    except Exception as e:
-        return {"error": str(e)}
+    mem_id = str(uuid.uuid4())
+    now = time.time()
+    record = {
+        "id": mem_id, "project_id": "", "key": mtype, "value": content,
+        "content": content, "type": mtype, "importance": importance,
+        "created_at": now, "updated_at": now,
+    }
+    file = Path.home() / ".meshctx" / "data" / "memories" / f"{mem_id}.json"
+    await run_in_threadpool(write_json, file, record)
+    return {"status": "ok", "id": mem_id}
 
 
 @app.get("/api/memory/graph")

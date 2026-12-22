@@ -8,7 +8,7 @@
 <p align="center">
   <a href="LEGAL.md"><img src="https://img.shields.io/badge/license-AGPLv3+Commercial-blue"></a>
   <a href="#"><img src="https://img.shields.io/badge/python-3.10+-green"></a>
-  <a href="#"><img src="https://img.shields.io/badge/tests-4173%20collected-brightgreen"></a>
+  <a href="#"><img src="https://img.shields.io/badge/tests-see%20CI-blue"></a>
   <a href="#"><img src="https://img.shields.io/badge/core_modules-313-purple"></a>
   <a href="#"><img src="https://img.shields.io/badge/brain_regions-17-orange"></a>
   <a href="#"><img src="https://img.shields.io/badge/papers-3-blue"></a>
@@ -37,7 +37,7 @@
 ```
 $ meshctx chat
 You: Remember — allergic to peanuts, prefers morning meetings.
-MeshCtx: Noted. Stored locally, encrypted at rest.
+MeshCtx: Noted. Saved in your local memory.
 
   … three weeks later, after a reboot, Wi-Fi off …
 
@@ -49,9 +49,9 @@ MeshCtx: Three options near their office — all with peanut-free menus. Also, i
 
 - 🔓 **Local-First, Zero Login** — runs on your machine. No account, no cloud auth, no phone-home. (Most cloud agents require online verification even for local models.)
 - 📴 **Offline-Capable** — point MeshCtx at [Ollama](https://ollama.com) (`ollama:qwen3` / `ollama:llama3.3` presets built in) or any OpenAI-compatible local endpoint, and keep working with the network unplugged.
-- 🧠 **Cross-Session Memory** — retrieval-injected, on-disk local memory (`src/chat_tools.py :: _collect_memory_entries`). Survives restarts. Never leaves your disk.
-- 🔍 **Auditable Releases** — current releases pass a 4,173-test gated suite (4,173 collected; passed varies 4,099–4,110 by environment, 0 failed, 63–68 skipped) plus a multi-party AI audit with SHA256 evidence per tag.
-> **Version line note:** v7.0.x was the SMA experimental generation (superseded and voided — do not install; see CHANGELOG v3.132.0). The current stable line is v3.137.x; latest release is **v3.137.19**.
+- 🧠 **Cross-Session Memory** — retrieval-injected, on-disk local memory (`src/chat_tools.py :: _collect_memory_entries`). Survives restarts. Personal chat facts are stored in local JSON. Selected memories are included in prompts sent to your configured model. Use a local model and local extraction for offline use. Do not store secrets.
+- 🔍 **Auditable Releases** — see [CI](https://github.com/LucyAndLuna2023/meshctx/actions/workflows/ci.yml) for the selected test suite and [release assets](https://github.com/LucyAndLuna2023/meshctx/releases/latest) for checksums.
+> **Version line note:** v7.0.x was the SMA experimental generation (superseded and voided — do not install; see CHANGELOG v3.132.0). The current stable line is v3.137.x; check the [latest published release](https://github.com/LucyAndLuna2023/meshctx/releases/latest) and [PyPI](https://pypi.org/project/meshctx/) independently.
 - 🌍 **12 Languages** — full UI i18n, parity-checked dictionaries (1,602+ keys × 12 languages).
 
 ### Design philosophy: a cognitive architecture, not a stateless tool
@@ -72,10 +72,10 @@ MeshCtx treats AI agent design as a **neuroscience problem**, not just an engine
 
 | Repo | Visibility | Content |
 |------|-----------|---------|
-| **meshctx** (this repo) | 🔓 Public | Security modules (full impl) + **313 core modules — 311 with real implementations** (Kernel · SuperBrain · Sandbox · Memory · CognitiveLoop …), 2 interface stubs |
+| **meshctx** (this repo) | 🔓 Public | Security modules (full impl) + core modules (Kernel · SuperBrain · Sandbox · Memory · CognitiveLoop …) and interfaces for optional enterprise functionality |
 | **meshctx-core** | 🔒 Private | Optional enhanced/enterprise layer (plugin registration, ResourceManager, enterprise base) — absent install degrades gracefully |
 
-**For developers**: `src/core/*.py` contains complete interface definitions. Use `from src.core.agent_swarm import AgentIdentity` for type-safe integration.
+**For developers**: the public package includes some enterprise interfaces without their implementations. In particular, the swarm manager requires the corresponding enterprise components.
 
 **Commercial**: `pip install meshctx-core` (private repo, license required) — zero code changes needed.
 

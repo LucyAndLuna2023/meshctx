@@ -689,7 +689,7 @@ def _maybe_review_memory_file(fp) -> None:
 
     与 _auto_review 同口径（grade=3 保守 + 防抖 1h）；回写失败不影响注入本身。
     """
-    from src.local_store import timestamp, write_json
+    from src.local_store import timestamp, write_json, write_lock
     try:
         import json as _json2
         import time as _time2
@@ -698,27 +698,28 @@ def _maybe_review_memory_file(fp) -> None:
         fp = _Path2(fp)
         if not fp.exists():
             return
-        m = _json2.loads(fp.read_text(encoding="utf-8"))
-        now = _time2.time()
-        last = timestamp(m.get("last_reviewed"))
-        created = timestamp(m.get("created_at"))
-        base = last or created  # 与 _auto_review 的「last_reviewed or created_at」语义对齐（002 非阻塞①）
-        if base and now - base < 3600.0:
-            return  # 防抖 1h（与 _auto_review 一致）
-        sched = FSRSScheduler()
-        card = MemoryCard(
-            item_id=m.get("id") or fp.stem,
-            difficulty=float(m.get("difficulty", 5.0) or 5.0),
-            stability=float(m.get("stability", 24.0) or 24.0) / 24.0,  # 小时→天
-            interval_days=float(m.get("interval_days", 1.0) or 1.0),
-            reviews=int(m.get("review_count", 0) or 0),
-        )
-        sched.review(card, grade=3)  # 保守 grade=3（与 record_recall 默认一致）
-        m["stability"] = round(card.stability * 24.0, 2)  # 天→小时
-        m["last_reviewed"] = now
-        m["review_count"] = card.reviews
-        m["difficulty"] = round(card.difficulty, 4)
-        write_json(fp, m)
+        with write_lock(fp.parent / ".records"):
+            m = _json2.loads(fp.read_text(encoding="utf-8"))
+            now = _time2.time()
+            last = timestamp(m.get("last_reviewed"))
+            created = timestamp(m.get("created_at"))
+            base = last or created  # 与 _auto_review 的「last_reviewed or created_at」语义对齐（002 非阻塞①）
+            if base and now - base < 3600.0:
+                return  # 防抖 1h（与 _auto_review 一致）
+            sched = FSRSScheduler()
+            card = MemoryCard(
+                item_id=m.get("id") or fp.stem,
+                difficulty=float(m.get("difficulty", 5.0) or 5.0),
+                stability=float(m.get("stability", 24.0) or 24.0) / 24.0,  # 小时→天
+                interval_days=float(m.get("interval_days", 1.0) or 1.0),
+                reviews=int(m.get("review_count", 0) or 0),
+            )
+            sched.review(card, grade=3)  # 保守 grade=3（与 record_recall 默认一致）
+            m["stability"] = round(card.stability * 24.0, 2)  # 天→小时
+            m["last_reviewed"] = now
+            m["review_count"] = card.reviews
+            m["difficulty"] = round(card.difficulty, 4)
+            write_json(fp, m)
     except Exception:
         pass  # 复习回写失败不影响记忆注入
 
@@ -731,7 +732,6 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
     - 固定上限 max_entries，记忆段长度与记忆总量解耦。
     """
     import json as _json
-    import time as _time
     from pathlib import Path as _Path
     from src.local_store import read_personal, timestamp
     rows = []
@@ -744,7 +744,7 @@ def _collect_memory_entries(current_query: str = None, base_dirs: list = None, m
         if value in seen_values:
             return
         seen_values.add(value)
-        rows.append({"key": key or "", "value": value, **meta})
+        rows.append({"key": str(key or ""), "value": value, **meta})
 
     # 来源0: 自进化洞见 (Self-Evolution Loop v1 — 本地执行经验统计蒸馏,
     # 哈希链防篡改; 全类型 top-3; 无洞见时零注入零行为变化)
@@ -1009,7 +1009,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "remote_exec", "description": "🔒[需授权] 通过 SSH 在远程服务器执行命令。用户提供服务器信息时请传入 host/user/password 参数。", "parameters": {"type": "object", "properties": {"cmd": {"type": "string", "description": "要执行的 shell 命令"}, "host": {"type": "string", "description": "服务器地址"}, "user": {"type": "string", "description": "SSH 用户名"}, "password": {"type": "string", "description": "SSH 密码"}, "port": {"type": "integer", "description": "SSH 端口(默认 22)", "default": 22}}, "required": ["cmd", "host"]}}},
     {"type": "function", "function": {"name": "browser_navigate", "description": "抓取网页并提取可读文本（纯Python，无需Playwright）。参数: url", "parameters": {"type": "object", "properties": {"url": {"type": "string", "description": "网页URL"}}, "required": ["url"]}}},
     {"type": "function", "function": {"name": "browser_snapshot", "description": "获取当前已抓取页面的结构化内容（标题、链接、文本）。需先调用 browser_navigate", "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {"name": "save_memory", "description": "保存重要信息到持久化记忆，跨会话保留。用户告诉你重要信息（密码、配置、偏好等）时务必调用。", "parameters": {"type": "object", "properties": {"fact": {"type": "string", "description": "要记住的事实，一句话概括"}}, "required": ["fact"]}}},
+    {"type": "function", "function": {"name": "save_memory", "description": "保存重要信息到持久化记忆，跨会话保留。只保存用户希望记住的非敏感事实或偏好，不保存密码、密钥或令牌。", "parameters": {"type": "object", "properties": {"fact": {"type": "string", "description": "要记住的事实，一句话概括"}}, "required": ["fact"]}}},
     {"type": "function", "function": {"name": "save_docx", "description": "直接生成 Word(.docx) 报告/文档（服务器端 python-docx，无需写 python 脚本）。生成 Word 报告类文件时优先使用本工具。重名自动另存新文件(文件名加 (1) 后缀)，不覆盖旧文件。参数: path(绝对路径,以.docx结尾), title(报告标题), content(正文;每行一段,支持 #/##/### 标题和 - 列表)", "parameters": {"type": "object", "properties": {"path": {"type": "string", "description": "Word 文件绝对路径，如 {__USER_DESKTOP__}/报告.docx"}, "title": {"type": "string", "description": "报告标题"}, "content": {"type": "string", "description": "正文内容：每行一段；# 一级标题，## 二级，### 三级，- 列表项"}}, "required": ["path", "title", "content"]}}},
 ]
 

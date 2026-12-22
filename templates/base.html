@@ -1343,17 +1343,17 @@ async function send() {
 
 // 拖拽上传
 const chatCard = document.getElementById('chatCard');
-chatCard.addEventListener('dragover', function(e) {
+chatCard?.addEventListener('dragover', function(e) {
     e.preventDefault();
     e.stopPropagation();
     chatCard.style.borderColor = '#38bdf8';
 });
-chatCard.addEventListener('dragleave', function(e) {
+chatCard?.addEventListener('dragleave', function(e) {
     e.preventDefault();
     e.stopPropagation();
     chatCard.style.borderColor = '';
 });
-chatCard.addEventListener('drop', function(e) {
+chatCard?.addEventListener('drop', function(e) {
     e.preventDefault();
     e.stopPropagation();
     chatCard.style.borderColor = '';
@@ -1367,7 +1367,7 @@ chatCard.addEventListener('drop', function(e) {
 // v1.5.9: Desktop快速提问监听
 window.addEventListener('message', function(e){
   var d = e.data;
-  if(d && d.type === 'meshctx-quick-ask' && d.message){
+  if(d && d.type === 'meshctx-quick-ask' && d.message && document.getElementById('userInput')){
     document.getElementById('userInput').value = d.message;
     send();
   }

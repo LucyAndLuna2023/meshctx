@@ -94,3 +94,21 @@ def test_damaged_snapshot_preserved(tmp_path):
     with pytest.raises(ValueError):
         service.store("local:test", "B")
     assert path.read_text() == "{"
+
+
+def test_cli_merge_preserves_other_records_and_invalid_json(local, tmp_path):
+    from src.cli import _write_structured_memories
+    root = tmp_path / ".meshctx" / "data" / "memories"
+    row = local.post("/api/memory/add", json={"content": "Iris Friday"}).json()
+    api_file = root / (row["id"] + ".json")
+    before = api_file.read_bytes()
+    (root / "unknown.json").write_text("{")
+    assert _write_structured_memories([dict(key="general", value="Violet", importance=.7)]) == 1
+    assert api_file.read_bytes() == before
+    assert (root / "unknown.json").read_text() == "{"
+
+
+@pytest.mark.parametrize("body", [{"type": []}, {"importance": "x"}, {"importance": "nan"}])
+def test_invalid_metadata_rejected(local, body):
+    assert local.post("/api/memory/add", json={"content": "unusable", **body}).status_code == 400
+    assert local.post("/api/memory/stats").json()["total"] == 0

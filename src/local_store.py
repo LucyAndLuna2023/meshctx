@@ -1,5 +1,7 @@
 """Atomic local JSON files. All writers of a shared file must use the same lock."""
 from contextlib import contextmanager
+from datetime import datetime
+import math
 import json
 import os
 from pathlib import Path
@@ -41,8 +43,6 @@ def write_json(path: Path, data) -> None:
 
 def timestamp(value) -> float:
     """Accept epoch seconds and legacy naive local / ISO-8601 timestamps."""
-    from datetime import datetime
-    import math
     if not value:
         return 0.0
     try:

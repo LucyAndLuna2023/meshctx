@@ -1209,50 +1209,59 @@ def _write_structured_memories(items: List[Dict]) -> int:
     使用 HierarchicalMemoryStore.store_with_merge 合并去重。
     返回新增条数。
     """
-    import json as _json
-    import time as _time
-    from pathlib import Path as _Path
+    from src.local_store import write_lock
     try:
-        from src.core.memory_hierarchy import HierarchicalMemoryStore, MemoryItem, MemoryLevel
         from src.cross_platform_engine import CrossPlatformStorage
         mem_dir = CrossPlatformStorage().base_path / "memories"
     except Exception:
-        mem_dir = _Path.home() / ".meshctx" / "data" / "memories"
+        from pathlib import Path
+        mem_dir = Path.home() / ".meshctx" / "data" / "memories"
     try:
-        mem_dir.mkdir(parents=True, exist_ok=True)
-        store = HierarchicalMemoryStore()
-        # 加载已有记忆（T3 兼容字段；保留原 id，避免重写后文件名漂移导致目录膨胀）
-        for fp in sorted(mem_dir.glob("*.json")):
-            try:
-                m = _json.loads(fp.read_text(encoding="utf-8"))
-                if m.get("value") or m.get("content"):
-                    # 全量恢复（含 FSRS 状态: stability/difficulty/next_review/lapses 等）
-                    store.store(MemoryItem.from_json_dict(m))
-            except Exception:
-                continue
-        before = len(list(store._all_items()))
-        for it in items:
-            store.store_with_merge(MemoryItem(
-                key=it["key"], value=it["value"], importance=it["importance"],
-                level=MemoryLevel.LONG_TERM, last_reviewed=_time.time(),
-                category=str(it.get("category", "other") or "other")[:40]))
-        # 清理孤儿文件：删除不在当前 store 中的旧文件（防止 id 漂移累积 2^N 膨胀）
-        current_ids = {_id for _id, _item in store._all_items()}
-        for fp in mem_dir.glob("*.json"):
-            if fp.stem not in current_ids:
-                try:
-                    fp.unlink()
-                except OSError:
-                    pass
-        # P3-1: 图式化收敛自动触发（节流 <1h；纯本地无副作用，失败零阻塞）
-        _maybe_auto_consolidate(store, mem_dir)
-        # 写回（每文件一条，文件名 = item id；全量字段含 FSRS 状态）
-        for _id, item in store._all_items():
-            fp = mem_dir / f"{_id}.json"
-            fp.write_text(_json.dumps(item.to_json_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
-        return len(list(store._all_items())) - before
+        with write_lock(mem_dir / ".records"):
+            return _merge_structured_records(mem_dir, items)
     except Exception:
         return 0
+
+
+def _merge_structured_records(mem_dir, items):
+    """Only manage hierarchical CLI snapshots in this shared directory."""
+    import json
+    import time
+    from src.core.memory_hierarchy import HierarchicalMemoryStore, MemoryItem, MemoryLevel
+    from src.local_store import timestamp, write_json
+
+    store = HierarchicalMemoryStore()
+    originals = {}
+    for fp in sorted(mem_dir.glob("*.json")):
+        try:
+            m = json.loads(fp.read_text(encoding="utf-8"))
+            # The UI and project engine also own files here. Never infer
+            # deletion from a parse failure or from a stale directory listing.
+            if (not isinstance(m, dict) or m.get("id") != fp.stem
+                    or "level" not in m or m.get("project_id")):
+                continue
+            normalized = dict(m)
+            for field in ("created_at", "last_reviewed", "last_accessed", "next_review"):
+                if field in m:
+                    normalized[field] = timestamp(m[field])
+            store.store(MemoryItem.from_json_dict(normalized))
+            originals[fp.stem] = m
+        except (ValueError, TypeError, OSError, AttributeError):
+            continue
+
+    before = len(originals)
+    for it in items:
+        store.store_with_merge(MemoryItem(
+            key=it["key"], value=it["value"], importance=it["importance"],
+            level=MemoryLevel.LONG_TERM, last_reviewed=time.time(),
+            category=str(it.get("category", "other") or "other")[:40]))
+    _maybe_auto_consolidate(store, mem_dir)
+    for item_id, item in store._all_items():
+        previous = originals.get(item_id, {})
+        record = {**previous, **item.to_json_dict()}
+        if record != previous:
+            write_json(mem_dir / f"{item_id}.json", record)
+    return len(list(store._all_items())) - before
 
 
 def _maybe_auto_consolidate(store, mem_dir) -> None:
