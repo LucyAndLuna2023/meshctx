@@ -322,6 +322,7 @@ class PluginManager:
         self._infos: Dict[str, PluginInfo] = {}
         self._states: Dict[str, PluginState] = {}
         self._active: Dict[str, bool] = {}
+        self._subscriptions: Dict[str, _Subscription] = {}
         self._lock = threading.RLock()
         self._kernel: Optional["Kernel"] = None
 
@@ -365,6 +366,9 @@ class PluginManager:
     def register(self, plugin: Plugin) -> Plugin:
         name = self._resolve_name(plugin)
         with self._lock:
+            old_subscription = self._subscriptions.pop(name, None)
+            if old_subscription is not None:
+                old_subscription.cancel()
             self._plugins[name] = plugin
             self._infos[name] = self._resolve_info(plugin)
             state = getattr(plugin, "state", None)
@@ -466,7 +470,7 @@ class PluginManager:
                 bus = getattr(kernel, "bus", None) or getattr(kernel, "event_bus", None)
                 if bus is not None:
                     try:
-                        bus.register_plugin_handler(on_event)
+                        self._subscriptions[name] = bus.register_plugin_handler(on_event)
                     except Exception as e:  # noqa: BLE001
                         logger.debug("插件 %s on_event 注册失败: %s", name, e)
         else:
@@ -671,9 +675,10 @@ class Kernel:
 
         await self.event_bus.start()
         # 内核内部生命周期订阅 (保证 bus_stats.subscriptions > 0, 并追踪内核事件)
-        self.event_bus.subscribe("kernel.started", self._on_kernel_event, plugin_name="kernel")
-        self.event_bus.subscribe("kernel.stopped", self._on_kernel_event, plugin_name="kernel")
-        self.event_bus.subscribe("*", self._on_kernel_event, plugin_name="kernel")
+        self._kernel_subscriptions = [
+            self.event_bus.subscribe(kind, self._on_kernel_event, plugin_name="kernel")
+            for kind in ("kernel.started", "kernel.stopped", "*")
+        ]
 
         self._started = True
         self._started_at = time.time()
@@ -690,6 +695,8 @@ class Kernel:
         if not self._started:
             return None
         self._started = False
+        for subscription in self._kernel_subscriptions:
+            subscription.cancel()
         for name, plugin in [(n, pl) for n, pl in self.plugin_manager._plugins.items()]:
             on_unload = getattr(plugin, "on_unload", None)
             if callable(on_unload):
@@ -700,6 +707,9 @@ class Kernel:
                 except Exception as e:  # noqa: BLE001
                     logger.debug("插件 %s 卸载失败: %s", name, e)
             with self.plugin_manager._lock:
+                subscription = self.plugin_manager._subscriptions.pop(name, None)
+                if subscription is not None:
+                    subscription.cancel()
                 self.plugin_manager._active[name] = False
                 self.plugin_manager._states[name] = PluginState.UNLOADED
         self.resource_governor.stop()

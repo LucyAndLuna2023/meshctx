@@ -28,11 +28,10 @@ def _t(name):
                 await fn()
                 RESULTS["passed"] += 1
                 print(f"  ✓ {name}")
-            except AssertionError as e:
-                RESULTS["failed"] += 1
-                print(f"  ✗ {name}: {e}")
             except Exception as e:
                 RESULTS["failed"] += 1
+                if __name__ != "__main__":
+                    raise
                 print(f"  ✗ {name}: {type(e).__name__}: {e}")
         return r
     return w

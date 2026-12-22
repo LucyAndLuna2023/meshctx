@@ -42,70 +42,95 @@ class FTS5SessionSearch:
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_ts ON sessions(timestamp);
         """)
-        self._conn.commit()
-    
+        # FTS5 rowid is an integer. Keep it independent of the application's
+        # string ID, including UUIDs and IDs with leading zeros. Migrate the
+        # old numeric rows once, while holding SQLite's writer lock.
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(sessions)")}
+            if "fts_rowid" not in cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN fts_rowid INTEGER")
+                self._conn.execute("""
+                    UPDATE sessions SET fts_rowid = CAST(id AS INTEGER)
+                    WHERE id = CAST(CAST(id AS INTEGER) AS TEXT)
+                      AND CAST(id AS INTEGER) IN (SELECT rowid FROM sessions_fts)
+                """)
+            self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_fts_rowid "
+                               "ON sessions(fts_rowid)")
+
     def index(self, session_id: str, title: str, messages: List[Dict],
-              timestamp: float = None, project_id: str = None):
-        """索引会话"""
-        ts = timestamp or time.time()
-        content = "\n".join(
-            f"[{m.get('role','')}] {m.get('content','')}" 
-            for m in messages
-        )
-        
-        self._conn.execute(
-            "INSERT OR REPLACE INTO sessions(id,title,timestamp,message_count,project_id) VALUES(?,?,?,?,?)",
-            (session_id, title, ts, len(messages), project_id)
-        )
-        self._conn.execute(
-            "INSERT OR REPLACE INTO sessions_fts(rowid,title,content) VALUES(?,?,?)",
-            (session_id, title, content)
-        )
-        self._conn.commit()
-    
+              timestamp: float = None, project_id: str = None, *, append: bool = False):
+        """Replace a full session, or append a message from a live event."""
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ValueError("session_id must be a nonempty string")
+        ts = time.time() if timestamp is None else timestamp
+        content = "\n".join(f"[{m.get('role','')}] {m.get('content','')}" for m in messages)
+        count = len(messages)
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            old = self._conn.execute(
+                "SELECT fts_rowid, title, message_count, project_id FROM sessions WHERE id=?",
+                (session_id,)).fetchone()
+            rowid = old[0] if old else None
+            if append and old:
+                title = title or old[1]
+                project_id = project_id or old[3]
+                previous = self._conn.execute(
+                    "SELECT content FROM sessions_fts WHERE rowid=?", (rowid,)).fetchone()
+                if previous:
+                    content = "\n".join(filter(None, (previous[0], content)))
+                    count += old[2]
+            cursor = self._conn.execute(
+                "INSERT OR REPLACE INTO sessions_fts(rowid,title,content) VALUES(?,?,?)",
+                (rowid, title, content))
+            self._conn.execute(
+                """INSERT INTO sessions(id, title, timestamp, message_count, project_id, fts_rowid)
+                   VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+                   timestamp=excluded.timestamp, message_count=excluded.message_count,
+                   project_id=excluded.project_id, fts_rowid=excluded.fts_rowid""",
+                (session_id, title, ts, count, project_id, cursor.lastrowid))
+
     def search(self, query: str, limit: int = 10,
                before: float = None, after: float = None) -> List[SearchResult]:
-        """BM25全文搜索"""
-        # 转义FTS5特殊字符
-        safe_query = query.replace('"', '""')
-        
+        """Rank FTS hits first. unicode61 does not split CJK words."""
+        query = query.strip()
+        if not query or limit <= 0:
+            return []
+        filters = ""
+        bounds = []
+        if before is not None:
+            filters += " AND s.timestamp <= ?"
+            bounds.append(before)
+        if after is not None:
+            filters += " AND s.timestamp >= ?"
+            bounds.append(after)
         sql = """
-            SELECT s.id, s.title, s.timestamp, s.message_count,
-                   snippet(sessions_fts, 1, '<b>', '</b>', '...', 32) as snip,
-                   bm25(sessions_fts, 0.0, 1.0) as rank
-            FROM sessions_fts
-            JOIN sessions s ON s.id = sessions_fts.rowid
+            SELECT s.id, s.title, s.timestamp,
+                   snippet(sessions_fts, 1, '<b>', '</b>', '...', 32),
+                   bm25(sessions_fts) AS score
+            FROM sessions_fts JOIN sessions s ON s.fts_rowid = sessions_fts.rowid
             WHERE sessions_fts MATCH ?
-        """
-        params = [f'"{safe_query}"']
-        
-        if before:
-            sql += " AND s.timestamp <= ?"
-            params.append(before)
-        if after:
-            sql += " AND s.timestamp >= ?"
-            params.append(after)
-        
-        sql += " ORDER BY rank LIMIT ?"
-        params.append(limit)
-        
-        rows = self._conn.execute(sql, params).fetchall()
-        
-        results = []
-        for row in rows:
-            sid, title, ts, msg_count, snip, rank = row
-            # BM25分数归一化
-            score = min(1.0, max(0.1, 1.0 / (1.0 + abs(rank))))
-            
-            results.append(SearchResult(
-                session_id=sid, title=title,
-                snippet=snip or title,
-                score=round(score, 3),
-                timestamp=ts, match_type="fts5"
-            ))
-        
+        """ + filters + " ORDER BY score, s.timestamp DESC LIMIT ?"
+        phrase = '"' + query.replace('"', '""') + '"'
+        rows = self._conn.execute(sql, (phrase, *bounds, limit))
+        results = [SearchResult(sid, title, text or title, round(-rank, 6), ts, "fts5")
+                   for sid, title, ts, text, rank in rows]
+        if len(results) < limit and re.search(r"[\u3400-\u9fff]", query):
+            # Supplement literal Chinese substrings, e.g. 部署 inside 部署项目.
+            seen = {r.session_id for r in results}
+            sql = """
+                SELECT s.id, s.title, s.timestamp,
+                       substr(f.content, max(1, instr(f.content, ?) - 32), 128)
+                FROM sessions s JOIN sessions_fts f ON f.rowid = s.fts_rowid
+                WHERE (instr(f.content, ?) OR instr(s.title, ?))
+            """ + filters + " ORDER BY s.timestamp DESC LIMIT ?"
+            for sid, title, ts, text in self._conn.execute(sql, (query, query, query, *bounds, limit)):
+                if sid not in seen:
+                    results.append(SearchResult(sid, title, text or title, 0.0, ts, "literal"))
+                    if len(results) == limit:
+                        break
         return results
-    
+
     def get_recent(self, limit: int = 10, project_id: str = None) -> List[Dict]:
         sql = "SELECT id,title,timestamp,message_count FROM sessions"
         params = []
@@ -121,14 +146,18 @@ class FTS5SessionSearch:
         ]
     
     def delete(self, session_id: str):
-        self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-        self._conn.execute("DELETE FROM sessions_fts WHERE rowid=?", (session_id,))
-        self._conn.commit()
-    
+        with self._conn:
+            self._conn.execute("DELETE FROM sessions_fts WHERE rowid="
+                               "(SELECT fts_rowid FROM sessions WHERE id=?)", (session_id,))
+            self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+
     def stats(self) -> Dict:
         count = self._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
-        return {"indexed_sessions": count,
-                "db_size": os.path.getsize(self._conn.execute("PRAGMA database_list").fetchone()[2]) if count else 0}
+        path = self._conn.execute("PRAGMA database_list").fetchone()[2]
+        return {"indexed_sessions": count, "db_size": os.path.getsize(path) if path else 0}
+
+    def close(self):
+        self._conn.close()
 
 
 class SessionSearchPlugin(Plugin):
@@ -162,10 +191,12 @@ class SessionSearchPlugin(Plugin):
     
     async def _on_index(self, event: Event):
         d = event.data
-        self.engine.index(d["session_id"], d.get("title",""), d.get("messages",[]), d.get("timestamp"))
+        self.engine.index(d["session_id"], d.get("title",""), d.get("messages",[]), d.get("timestamp"), d.get("project_id"))
     
     async def _on_message(self, event: Event):
         d = event.data
         sid = d.get("conversation_id") or d.get("session_id")
         if sid:
-            self.engine.index(sid, d.get("title",""), [{"role":d.get("role","user"),"content":d.get("content","")}], time.time())
+            self.engine.index(sid, d.get("title", ""),
+                              [{"role": d.get("role", "user"), "content": d.get("content", "")}],
+                              time.time(), d.get("project_id"), append=True)

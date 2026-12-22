@@ -504,6 +504,7 @@ class HierarchicalMemoryStore:
                                     + float(getattr(item, "importance", 0) or 0))
             if item.value:
                 target.value = item.value
+                target.content = item.content or item.value
             old_lr = float(getattr(target, "last_reviewed", 0) or 0)
             new_lr = float(getattr(item, "last_reviewed", 0) or 0)
             target.last_reviewed = max(old_lr, new_lr)
@@ -522,7 +523,10 @@ class HierarchicalMemoryStore:
         include_archived: bool = False,
         jepa_boost: bool = False,
     ) -> list[MemoryItem]:
-        q = (query or "").lower()
+        q = (query or "").strip().casefold()
+        # A space-separated multi-keyword query may differ from the original
+        # word order. Require every term, never pad with unrelated items.
+        terms = q.split()
         out = []
         for item in self._items.values():
             # 第三阶段：ARCHIVAL 层默认不参与检索注入（可恢复，非删除）
@@ -530,8 +534,8 @@ class HierarchicalMemoryStore:
                 continue
             haystack = " ".join(
                 [item.key, item.value, item.content, item.summary]
-            ).lower()
-            if q and q in haystack:
+            ).casefold()
+            if terms and all(term in haystack for term in terms):
                 out.append(item)
                 # M3 接线（P2-2）：检索命中即视为一次被动复习，回写 last_reviewed
                 # 并推进 FSRS 调度（防抖 1h，避免同轮高频检索重复刷写；q 为空不触发）

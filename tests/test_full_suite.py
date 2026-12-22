@@ -32,11 +32,10 @@ def _test(name):
                 await fn()
                 TEST_RESULTS["passed"] += 1
                 print(f"  ✓ {name}")
-            except AssertionError as e:
-                TEST_RESULTS["failed"] += 1
-                print(f"  ✗ {name}: {e}")
             except Exception as e:
                 TEST_RESULTS["failed"] += 1
+                if __name__ != "__main__":
+                    raise
                 print(f"  ✗ {name}: {type(e).__name__}: {e}")
         return runner
     return wrapper
@@ -126,21 +125,24 @@ async def test_memory_hierarchy():
     k.plugins.register(m)
     await k.start(2)
     
-    # L0: 普通消息
+    # Messages use working memory. Also exercise the sensory storage API.
     await k.bus.publish(Event(type="message.added", data={
         "content": "普通消息", "role": "user",
         "project_id": "p1", "conversation_id": "c1",
     }))
     await asyncio.sleep(0.1)
-    assert m.store._stores[MemoryLevel.SENSORY].__len__() >= 1
+    assert m.store.retrieve("普通消息")[0].level == MemoryLevel.WORKING
+    m.store.store(MemoryItem(level=MemoryLevel.SENSORY, value="sensory sample"))
+    assert m.store.get_stats()["SENSORY"]["count"] == 1
     
-    # L1: 重要消息
+    # Important message
     await k.bus.publish(Event(type="message.added", data={
         "content": "重要：记住目标xxx", "role": "user",
         "project_id": "p1", "conversation_id": "c1",
     }))
     await asyncio.sleep(0.2)
-    assert m.store._stores[MemoryLevel.WORKING].__len__() >= 1
+    assert m.store.get_stats()["WORKING"]["count"] == 2
+    assert m.store.retrieve("目标xxx")[0].value == "重要：记住目标xxx"
     
     await k.stop()
 
@@ -206,10 +208,10 @@ async def test_metacognition_evaluate():
     }))
     await asyncio.sleep(0.2)
     
-    assert meta._evaluation_count >= 1
+    assert meta._evaluation_count == 1
     
     report = meta.generate_report()
-    assert report["evaluation_count"] >= 1
+    assert report["evaluation_count"] == 1
     
     await k.stop()
 
@@ -262,15 +264,13 @@ async def test_behavior_adjustment():
 
 @_test("任务分解 DAG")
 async def test_task_decomposition():
-    from src.core.orchestrator import TaskDecomposer
-    
-    dec = TaskDecomposer()
-    dag = dec.decompose("部署 meshctx 到生产服务器")
-    
-    assert len(dag._nodes) >= 2
-    
-    summary = dag.get_status_summary()
-    assert summary["pending"] >= 2
+    from src.core.orchestrator import TaskDecomposer, AgentRole
+    dag = TaskDecomposer().decompose("first build meshctx, then deploy to server")
+    assert dag.stats()["pending"] == 2
+    first, second = dag.topological_order()
+    assert dag.nodes[second].dependencies == {first}
+    assert dag.nodes[second].role == AgentRole.DEVOPS
+    assert dag.ready_tasks() == [dag.nodes[first]]
 
 
 @_test("Agent池管理")
@@ -279,28 +279,30 @@ async def test_agent_pool():
     
     pool = AgentPool()
     
-    coder = pool.create_agent(AgentRole.CODER)
+    coder = pool.add_agent(AgentRole.CODER)
     assert coder.role == AgentRole.CODER
     assert not coder.busy
     
-    pool.acquire(coder.id, "task-1")
+    pool.assign(coder.agent_id, "task-1")
     assert coder.busy
     
-    pool.release(coder.id)
+    pool.release(coder.agent_id, success=True)
+    assert coder.tasks_completed == 1
     assert not coder.busy
 
 
 @_test("Memory Hub 共享")
 async def test_memory_hub():
     from src.core.orchestrator import MemoryHub
-    
     hub = MemoryHub()
-    hub.write("agent-1", "key1", "value1")
-    assert hub.read("key1") == "value1"
-    
-    hub.handoff("agent-1", "agent-2", {"task": "continue"})
-    handoffs = hub.get_handoffs("agent-2")
-    assert len(handoffs) == 1
+    updates = []
+    hub.subscribe("agent-2:", lambda k, v: updates.append((k, v)))
+    hub.put("key1", "value1", namespace="agent-1")
+    assert hub.get("key1", namespace="agent-1") == "value1"
+    assert hub.get("key1", namespace="agent-2") is None
+    hub.put("handoff", {"task": "continue"}, namespace="agent-2")
+    assert updates == [("agent-2:handoff", {"task": "continue"})]
+    assert hub.get("handoff", namespace="agent-2") == {"task": "continue"}
 
 
 # ═══════════════════════════════════════════════════
@@ -340,7 +342,7 @@ async def test_model_commands():
     available = reg.list_available()
     assert len(available) >= 30
     assert "openai:gpt-4o" in available
-    assert "ollama:llama3" in available
+    assert "ollama:llama3.3" in available
 
 
 # ═══════════════════════════════════════════════════
@@ -530,7 +532,7 @@ async def test_full_workflow():
     # 4. 验证元认知
     meta = k.plugins.get("metacognition")
     report = meta.generate_report()
-    assert report["evaluation_count"] >= 1
+    assert report["evaluation_count"] == 1
     
     # 5. 验证编排器
     orch = k.plugins.get("orchestrator")
@@ -583,9 +585,9 @@ async def test_cron_jobs():
 
 @_test("Session 搜索: 索引+检索")
 async def test_session_search():
-    from src.session_search import SessionSearchEngine
+    from src.session_search import FTS5SessionSearch
     
-    engine = SessionSearchEngine()
+    engine = FTS5SessionSearch(":memory:")
     engine.index("s1", "部署项目", [
         {"role": "user", "content": "部署meshctx到服务器"},
         {"role": "assistant", "content": "好的，开始部署"},
@@ -600,14 +602,16 @@ async def test_session_search():
     
     recent = engine.get_recent(5)
     assert len(recent) == 2
+    engine.close()
 
 
 @_test("Session 搜索: 无结果")
 async def test_session_search_empty():
-    from src.session_search import SessionSearchEngine
-    engine = SessionSearchEngine()
+    from src.session_search import FTS5SessionSearch
+    engine = FTS5SessionSearch(":memory:")
     results = engine.search("不存在的关键词")
     assert len(results) == 0
+    engine.close()
 
 
 # ═══════════════════════════════════════════════════
@@ -651,7 +655,7 @@ async def test_mcp_tools():
     assert len(server._tools) >= 6
     
     # initialize
-    resp = server.handle_request({
+    resp = await server.handle_request({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2024-11-05"}
     })
@@ -663,7 +667,7 @@ async def test_mcp_list_tools():
     from src.mcp_server import MCPServer
     
     server = MCPServer()
-    resp = server.handle_request({
+    resp = await server.handle_request({
         "jsonrpc": "2.0", "id": 2, "method": "tools/list"
     })
     tools = resp["result"]["tools"]
@@ -678,7 +682,7 @@ async def test_mcp_unknown_method():
     from src.mcp_server import MCPServer
     
     server = MCPServer()
-    resp = server.handle_request({
+    resp = await server.handle_request({
         "jsonrpc": "2.0", "id": 3, "method": "nonexistent"
     })
     assert "error" in resp

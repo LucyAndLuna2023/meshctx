@@ -20,11 +20,10 @@ def _test(name):
                 await fn()
                 TEST_RESULTS["passed"] += 1
                 print(f"  ✓ {name}")
-            except AssertionError as e:
-                TEST_RESULTS["failed"] += 1
-                print(f"  ✗ {name}: {e}")
             except Exception as e:
                 TEST_RESULTS["failed"] += 1
+                if __name__ != "__main__":
+                    raise
                 print(f"  ✗ {name}: {type(e).__name__}: {e}")
         return runner
     return wrapper
@@ -37,73 +36,43 @@ def _test(name):
 @_test("时间模式学习器: 记录+模式检测")
 async def test_temporal_pattern_learner():
     from src.core.predictor import TemporalPatternLearner
-    
     learner = TemporalPatternLearner()
-    
-    # 模拟: 连续3天同一时间做同一件事
-    for day_offset in range(3):
-        now = time.time() - 86400 * day_offset
-        # 模拟当前时间是9:00
-        learner.record("coding", project_id="proj_1", 
-                       keywords=["python", "api"], duration=3600)
-    
-    stats = learner.get_stats()
-    assert stats["patterns_learned"] >= 1, f"Expected >=1 pattern, got {stats['patterns_learned']}"
-    assert stats["total_events"] == 3
+    for offset in range(3):
+        learner.learn("coding", context="proj_1", timestamp=1700000000 - offset * 86400)
+    stats = learner.stats()
+    assert stats["hour_patterns"] >= 1
+    assert stats["day_patterns"] == 3
+    assert stats["total_observations"] == 3
 
 
 @_test("预测: 基于时间模式预测")
 async def test_predictor_predict():
     from src.core.predictor import TemporalPatternLearner
-    
     learner = TemporalPatternLearner()
-    
-    # 喂入模式数据
+    ts = 1700000000
+    now = time.localtime(ts)
     for _ in range(5):
-        learner.record("coding", keywords=["python"])
-        learner.record("deployment", keywords=["docker"])
-    
-    predictions = learner.predict()
-    assert len(predictions) >= 1, "Should have at least 1 prediction"
-    
-    # 验证预测结果结构
-    for p in predictions:
-        assert p.task_type
-        assert 0 <= p.confidence <= 1
-        assert p.reason
+        learner.learn("coding", timestamp=ts)
+        learner.learn("deployment", timestamp=ts)
+    result = learner.predict(hour=now.tm_hour, day=now.tm_wday)
+    assert set(result.predicted_actions) == {"coding", "deployment"}
+    assert 0 < result.confidence <= 1
+    assert result.reasoning
 
 
-@_test("上下文预加载器: 冷却+限制")
+@_test("上下文预加载器 多次学习去重与数量限制")
 async def test_context_preloader():
-    from src.core.predictor import ContextPreloader, PredictionResult
-    
-    preloader = ContextPreloader(max_preloads=3, cooldown_seconds=1)
-    
-    pred = PredictionResult(
-        task_type="coding",
-        project_id="test",
-        confidence=0.8,
-        expected_time=time.time(),
-        preload_context={"keywords": ["python"]},
-        keywords=["python"],
-        reason="test",
-    )
-    
-    # 第一次应该预加载
-    assert preloader.should_preload(pred)
-    
-    ctx = preloader.preload(pred)
-    assert ctx["type"] == "predicted_preload"
-    
-    # 冷却期内不应重复预加载
-    assert not preloader.should_preload(pred)
-    
-    # 低置信度不应预加载
-    pred2 = PredictionResult(
-        task_type="other", project_id=None, confidence=0.2,
-        expected_time=time.time(), preload_context={}, keywords=[], reason="test",
-    )
-    assert not preloader.should_preload(pred2)
+    from src.core.predictor import ContextPreloader
+    preloader = ContextPreloader()
+    assert not preloader.preload()
+    ts = 1700000000
+    dt = time.localtime(ts)
+    for _ in range(2):
+        preloader.record("coding", ["main.py", "tests.py"], timestamp=ts)
+    assert preloader.stats()["total_context_files"] == 2
+    assert preloader.preload(hour=dt.tm_hour, day=dt.tm_wday, top_n=1) == ["main.py"]
+    assert preloader.preload(hour=dt.tm_hour, day=dt.tm_wday) == ["main.py", "tests.py"]
+    assert not preloader.preload(hour=(dt.tm_hour + 1) % 24, day=(dt.tm_wday + 1) % 7)
 
 
 @_test("PredictorPlugin: 加载+事件注册")
@@ -121,8 +90,9 @@ async def test_predictor_plugin():
     assert "predictor" in k.plugins.list_active()
     
     report = plugin.generate_report()
-    assert "patterns_learned" in report
-    assert "total_events" in report
+    assert report["learner"]["total_observations"] == 0
+    assert report["learner"]["hour_patterns"] == 0
+    assert report["current_prediction"]["predicted_actions"] == []
     
     await k.stop()
 

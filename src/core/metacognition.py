@@ -593,7 +593,7 @@ class MetaCognitionPlugin:
         },
     )()
 
-    state = "active"
+    state = "inactive"
 
     def __init__(self):
         self.engine = MetaCognitionEngine()
@@ -608,8 +608,11 @@ class MetaCognitionPlugin:
         self.state = "active"
         try:
             bus = getattr(kernel, "bus", None) or getattr(kernel, "event_bus", None)
-            if bus is not None and hasattr(bus, "subscribe"):
-                bus.subscribe("task.completed", self.on_event, plugin_name="metacognition")
+            # PluginManager dispatches on_event automatically. A standalone
+            # plugin still needs its own subscription.
+            manager = getattr(kernel, "plugin_manager", None)
+            if (manager is None or manager.get("metacognition") is not self) and bus is not None:
+                self._subscription = bus.subscribe("task.completed", self.on_event, plugin_name="metacognition")
         except NotImplementedError:
             logger.info("metacognition: 内核为 stub 模式，事件订阅跳过")
         except Exception as e:  # 事件总线异常不影响插件可用性
@@ -617,6 +620,9 @@ class MetaCognitionPlugin:
         return True
 
     async def on_unload(self):
+        if getattr(self, "_subscription", None) is not None:
+            self._subscription.cancel()
+            self._subscription = None
         self.state = "inactive"
         return True
 

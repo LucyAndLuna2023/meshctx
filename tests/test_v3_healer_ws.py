@@ -12,11 +12,10 @@ def _t(name):
                 await fn()
                 RESULTS["passed"] += 1
                 print(f"  ✓ {name}")
-            except AssertionError as e:
-                RESULTS["failed"] += 1
-                print(f"  ✗ {name}: {e}")
             except Exception as e:
                 RESULTS["failed"] += 1
+                if __name__ != "__main__":
+                    raise
                 print(f"  ✗ {name}: {type(e).__name__}: {e}")
         return r
     return w
@@ -83,9 +82,17 @@ async def test_healer_plugin():
 
 @_t("WebSocket管理器: 连接/广播/断开")
 async def test_ws_manager():
-    from src.core.websocket_plugin import WSManager
-    # 仅测试非WebSocket部分
-    m = WSManager()
+    from src.core.websocket_plugin import WebSocketPlugin
+    from unittest.mock import AsyncMock
+    import json
+    m = WebSocketPlugin()
+    client = AsyncMock()
+    await m.connect(client)
+    assert m.stats()["clients"] == 1
+    await m.broadcast({"action": "update"})
+    client.send_text.assert_awaited_once()
+    assert json.loads(client.send_text.await_args.args[0]) == {"action": "update"}
+    await m.disconnect(client)
     assert m.stats()["clients"] == 0
 
 @_t("WebSocketPlugin: 加载")
