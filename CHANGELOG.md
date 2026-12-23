@@ -1,3 +1,9 @@
+## [v3.137.25] - 2026-12-23 (release candidate)
+
+- Supersede the unpublished v3.137.24 candidate. The Debian source package omitted the templates and static files required by the chat and memory pages.
+- Include those assets and test the extracted package before upload. Reject a mismatched version or a build with the private core installed.
+- Keep the intended Git tag attached when updating a draft and verify it again before publishing.
+
 ## [v3.137.24] - 2026-12-23 (release candidate)
 
 - Serialize shared JSON updates across processes and reload namespace snapshots before writing. Surface failed commits.

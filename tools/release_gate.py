@@ -49,7 +49,8 @@ if not ok:
 r = subprocess.run([sys.executable, "-m", "pytest",
                     "tests/test_task_cards.py", "tests/test_project_integrity.py",
                     "tests/test_cascade_router.py", "tests/test_memory_integration.py",
-                    "tests/test_revision_regressions.py", "-q", "-o", "addopts="],
+                    "tests/test_revision_regressions.py", "tests/test_release_draft.py",
+                    "-q", "-o", "addopts="],
                    cwd=ROOT, capture_output=True, text=True, timeout=600)
 ok = r.returncode == 0
 tail = (r.stdout or "").strip().splitlines()[-1] if r.stdout else "(无输出)"

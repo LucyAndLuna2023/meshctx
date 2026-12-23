@@ -1,10 +1,11 @@
-"""From outside a source tree, exercise the installed wheel without a server."""
+"""Exercise an installed wheel or an extracted Debian package outside the source tree."""
+import argparse
 import os
 import tempfile
 from pathlib import Path
 
 
-def check():
+def check(deb_root=None):
     import src
     from fastapi.testclient import TestClient
     from src.i18n import TRANSLATIONS
@@ -12,7 +13,12 @@ def check():
     from src.memory_engine import MemoryEngine
     from src.chat_tools import build_system_prompt, _save_memory
 
-    assert (Path(src.__file__).parent / "_assets").is_dir(), "not a wheel installation"
+    installed = Path(src.__file__).resolve().parent
+    if deb_root is None:
+        assert (installed / "_assets").is_dir(), "not a wheel installation"
+    else:
+        assert installed == deb_root.resolve() / "src", "wrong source tree"
+        assert not (installed / "core/desktop_tool.py").exists(), "private source in .deb"
     assert TRANSLATIONS["zh"] and TRANSLATIONS["en"]
     app.state.memory_engine = MemoryEngine(use_llm=False, use_vector_store=False)
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
@@ -42,10 +48,14 @@ def check():
         client.post("/api/memory/revise", json=dict(
             id=updated["id"], version=updated["version"], action="withdraw")).raise_for_status()
         assert q+" Sunday" not in build_system_prompt(current_query=q)
-    print(src.__version__, "wheel routes, resources, i18n, recall, revision and withdrawal OK")
+    print(src.__version__, "deb" if deb_root else "wheel",
+          "routes, resources, i18n, recall, revision and withdrawal OK")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--deb-root", type=Path, help="extracted opt/meshctx directory")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as home:
         os.environ.update(HOME=home, USERPROFILE=home, APPDATA=home, MESHCTX_AUTH_DISABLED="1")
-        check()
+        check(args.deb_root)

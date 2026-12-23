@@ -1,13 +1,20 @@
 #!/bin/bash
 # Build .deb package for meshctx
-# VERSION: tag (v3.117.0) 时取 tag；main 分支构建时回退读 version_info.txt
-VERSION="${GITHUB_REF_NAME#v}"
-if [[ ! "${VERSION}" =~ ^[0-9] ]]; then
-  # 非 tag (如 main 分支 push) — 从 version_info.txt 提取版本号
-  VERSION=$(grep -oE "filevers=\([0-9, ]+\)" version_info.txt | head -1 | grep -oE "[0-9]+" | paste -sd. -)
+set -euo pipefail
+umask 022
+VERSION=$(sed -n 's/^__version__ = "\([^"]*\)"/\1/p' src/__init__.py)
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid source version"; exit 1; }
+if [[ "${GITHUB_REF_NAME:-}" == v[0-9]* && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+  echo "Debian version mismatch" >&2
+  exit 1
+fi
+if [[ -e src/core/desktop_tool.py ]] || ! grep -q '本文件为 meshctx 开源接口 stub' src/core/super_brain.py; then
+  echo "Build the source .deb from the public tree before installing the private core." >&2
+  exit 1
 fi
 echo "Building meshctx version: ${VERSION}"
-DEB_ROOT="meshctx-deb"
+DEB_ROOT=$(mktemp -d)
+trap 'rm -rf -- "$DEB_ROOT"' EXIT
 
 mkdir -p "${DEB_ROOT}/DEBIAN"
 mkdir -p "${DEB_ROOT}/opt/meshctx"
@@ -16,10 +23,13 @@ mkdir -p "${DEB_ROOT}/usr/local/bin"
 
 # Copy source files
 cp -r src "${DEB_ROOT}/opt/meshctx/"
-cp -r plugins "${DEB_ROOT}/opt/meshctx/" 2>/dev/null || true
-cp -r docs "${DEB_ROOT}/opt/meshctx/"
-cp meshctx.yaml "${DEB_ROOT}/opt/meshctx/"
-cp requirements.txt "${DEB_ROOT}/opt/meshctx/" 2>/dev/null || true
+if [[ -d plugins ]]; then cp -r plugins "${DEB_ROOT}/opt/meshctx/"; fi
+cp -r docs templates "${DEB_ROOT}/opt/meshctx/"
+mkdir -p "${DEB_ROOT}/opt/meshctx/static"
+cp -r static/lib static/*.png static/*.svg static/*.js static/*.css static/manifest.json "${DEB_ROOT}/opt/meshctx/static/"
+cp meshctx.yaml requirements.txt "${DEB_ROOT}/opt/meshctx/"
+find "${DEB_ROOT}/opt/meshctx" -name '*.py[co]' -delete
+chmod -R a+rX,go-w "$DEB_ROOT"
 
 # Launcher script
 cat > "${DEB_ROOT}/usr/local/bin/meshctx" << 'EOF'

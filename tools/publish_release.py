@@ -5,7 +5,7 @@
 为什么必须按 ID: GitHub API 的 `PATCH /releases/tags/{tag}` 对 **draft** release 恒 404
 (draft 不能用 tag 定位)。CI 里用 by-tag PATCH 的自动发布通道因此是结构性死步骤 —
 本工具改为: 先按 tag 在 releases 列表里找到 draft 的 **id**, 再
-`PATCH /releases/{id} {"draft": false}`。
+`PATCH /releases/{id}` 时保留 tag_name。
 
 安全约束 (与五方审计口径一致):
   1. 只发布 draft=true 且 published_at=null 的 release
@@ -180,22 +180,34 @@ def main() -> int:
         d = binary_to_sidecar_digest.get(a["name"], "")
         sha_list_lines.append(f"- `{a['name']}`  `{d}`")
     sha_block = "\n\n## 资产 SHA256 (发布时固化)\n" + "\n".join(sha_list_lines)
-    if "## 资产 SHA256" not in (rel.get("body") or ""):
-        pre_body = (rel.get("body") or "") + sha_block
-        _, pre_upd = _req(f"/repos/{args.repo}/releases/{rid}", tok, "PATCH", {"body": pre_body})
-        import re as _re
-        n64 = len(_re.findall(r"[0-9a-f]{64}", pre_upd["body"]))
-        n_binaries = len(binary_to_sidecar_digest)
-        print(f"  [{'✓' if n64 >= n_binaries else '✗'}] body SHA256 清单发布前写入 ({n64}/{n_binaries} 摘要) — body 此后冻结")
+    path = f"/repos/{args.repo}/releases/{rid}"
+    # A body-only PATCH can detach the draft from its tag (untagged-*).
+    if "## 资产 SHA256" not in body:
+        body += sha_block
+        _req(path, tok, "PATCH", {"tag_name": args.tag, "draft": True, "body": body})
+
+    def assets(release):
+        return sorted((a["id"], a["name"], a["size"], a["state"], a.get("digest"))
+                      for a in release["assets"])
+
+    _, current = _req(path, tok)
+    if not (current["id"] == rid and current["draft"] is True and not current.get("published_at")
+            and current["tag_name"] == args.tag and tag_sha(args.repo, args.tag, tok) == sha
+            and current["body"] == body and all(line in body.splitlines() for line in sha_list_lines)
+            and assets(current) == assets(rel)):
+        print("🔴 草稿、标签或资产已改变，停止发布")
+        return 1
 
     # ═══ PATCH draft:false (校验+body 终态后) ═══
-    status, res = _req(f"/repos/{args.repo}/releases/{rid}", tok, "PATCH", {"draft": False})
+    status, res = _req(path, tok, "PATCH", {"tag_name": args.tag, "draft": False})
     print(f"\nPATCH status={status} | draft={res.get('draft')} | published_at={res.get('published_at')}")
 
     _, after = _req(f"/repos/{args.repo}/releases/{rid}", tok)
     after_ids = sorted(a["id"] for a in after["assets"])
     post = {
         "按 ID 复查 draft=false": after["draft"] is False,
+        "版本标签不变": after["tag_name"] == args.tag and tag_sha(args.repo, args.tag, tok) == sha,
+        "说明与资产不变": after["body"] == body and assets(after) == assets(rel),
         "published_at 非空": bool(after.get("published_at")),
         f"assets 仍 {len(before_ids)} (不掉包)": len(after["assets"]) == len(before_ids),
         "asset IDs 零漂移": after_ids == before_ids,
