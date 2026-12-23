@@ -186,6 +186,18 @@ class TaskCardStore:
             logger.warning("task_card load %s failed: %s", card_id, e)
             return None
 
+    def resume_approval(self, card_id: str, request_id: str) -> bool:
+        """Clear only the current request while serialized with worker saves."""
+        with self._lock:
+            card = self.load(card_id)
+            if (card is None or card.cancel_requested
+                    or card.status != CardStatus.WAITING_APPROVAL
+                    or (card.approval_pending or {}).get("request_id") != request_id):
+                return False
+            card.mark(CardStatus.RUNNING, approval_pending=None)
+            self.save(card)
+            return True
+
     def delete(self, card_id: str) -> bool:
         p = self._path(card_id)
         with self._lock:
@@ -677,6 +689,9 @@ class CardWorker:
         loop = asyncio.get_event_loop()
         fut: "asyncio.Future" = loop.create_future()
         with self._approval_lock:
+            # A later request on this card must remain pending until its own decision.
+            with self._cancel_lock:
+                self._approval_decided.discard(card.id)
             self._approval_futures[request_id] = fut
             # 登记 card→request 映射, 供卡终结时清理 (防 future 泄漏)
             self._approval_by_card.setdefault(card.id, set()).add(request_id)
@@ -691,37 +706,29 @@ class CardWorker:
 
     def decide_approval(self, request_id: str, action: str, text: str = "") -> bool:
         """Web 端决定: 写回卡并 resolve future (任意线程可调)。"""
-        fut = None
-        decided_card = None
         with self._approval_lock:
-            fut = self._approval_futures.pop(request_id, None)
-            # 同步清理 card→request 映射并记录已决 card。
-            # 只登记真正包含该 request_id 的卡: 对无关卡 discard 后
-            # not-in-reqs 恒真, 会把 decided_card 覆盖为迭代末尾的无关卡
-            # (P2-2 002meshctx 多卡并发审批跨卡污染)。
-            for card_id, reqs in list(self._approval_by_card.items()):
-                if request_id in reqs:
-                    reqs.discard(request_id)
-                    decided_card = card_id
-                    if not reqs:
-                        self._approval_by_card.pop(card_id, None)
-                    break
-        if fut is None or fut.done():
-            return False
-        # night-29 (P3 竞态修复): 决策登记 — 卡线程 waiter 晚于 approve 启动时,
-        # future 已被 pop, waiter 需从本记录取回决策 (防决策孤儿化)
-        with self._cancel_lock:
-            self._approval_decisions[request_id] = {"action": action, "text": text}
-            if len(self._approval_decisions) > 512:
-                for k in list(self._approval_decisions.keys())[:-256]:
-                    self._approval_decisions.pop(k, None)
-        if decided_card is not None:
-            # 登记"该卡审批已决" — save_card 合并时强制清 pending 防回写 (P3 004meshctx)
+            fut = self._approval_futures.get(request_id)
+            if fut is None or fut.done() or fut.get_loop().is_closed():
+                return False
+            decided_card = next((cid for cid, pending in self._approval_by_card.items()
+                                 if request_id in pending), None)
+            # Persist before publishing the decision to either waiter path. A
+            # failed write leaves the future and request available for retry.
+            if decided_card is None or not self._store.resume_approval(decided_card, request_id):
+                return False
+            self._approval_futures.pop(request_id)
+            reqs = self._approval_by_card[decided_card]
+            reqs.remove(request_id)
+            if not reqs:
+                del self._approval_by_card[decided_card]
             with self._cancel_lock:
                 self._approval_decided.add(decided_card)
-            # WP1: 审批决策遥测 (带卡 trace)
-            _tel_record(decided_card, self._store, "approval",
-                        f"action={action} request={request_id}")
+                self._approval_decisions[request_id] = {"action": action, "text": text}
+                if len(self._approval_decisions) > 512:
+                    for k in list(self._approval_decisions.keys())[:-256]:
+                        self._approval_decisions.pop(k, None)
+        _tel_record(decided_card, self._store, "approval",
+                    f"action={action} request={request_id}")
         loop = fut.get_loop()
         try:
             loop.call_soon_threadsafe(

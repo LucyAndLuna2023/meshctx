@@ -5,6 +5,7 @@
 - Package Web UI templates, translations and static resources with the wheel. Check installed routes in CI.
 - Stage Linux and macOS source archives, validate both versions, and restore replaced files on merge errors.
 - Keep pending tasks resumable at the estimated token budget limit.
+- Persist task approvals before waking the runner so a fast completion cannot be overwritten by an older waiting state.
 - Show the source and revision of local memories. Correct or withdraw a search result with a version check. Suppress exact withdrawn copies during search, prompt assembly and automatic extraction.
 - Keep project facts out of unscoped chat prompts and persist project-memory deletion across restarts.
 - Index text session IDs transactionally, retain earlier messages, support Chinese substrings and avoid duplicate task evaluation after a restart.

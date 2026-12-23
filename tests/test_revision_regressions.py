@@ -160,3 +160,57 @@ with _service_memory_limit():
         assert during[0] <= old[0]
 assert resource.getrlimit(resource.RLIMIT_AS) == old
 """], timeout=60, check=True)
+
+
+async def test_approval_is_committed_before_runner_wakes(tmp_path, monkeypatch):
+    """A fast runner must never be followed by an API write of stale state."""
+    from src.core.task_cards import CardStatus, CardWorker, TaskCard, TaskCardStore
+    worker = CardWorker()
+    worker._store = TaskCardStore(tmp_path)
+    card = TaskCard(prompt="test")
+    fut = worker.register_approval(card, "request-1", "demo", {}, "check")
+    loop = fut.get_loop()
+    original = loop.call_soon_threadsafe
+    seen = []
+
+    def schedule(callback, *args, **kwargs):
+        if callback == fut.set_result:
+            saved = worker._store.load(card.id)
+            seen.append((saved.status, saved.approval_pending))
+            saved.mark(CardStatus.COMPLETED, result="finished")
+            worker._store.save(saved)
+        return original(callback, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", schedule)
+    assert worker.decide_approval("request-1", "agree")
+    assert (await fut)["action"] == "agree"
+    assert seen == [(CardStatus.RUNNING, None)]
+    assert worker._store.load(card.id).result == "finished"
+    assert not worker.decide_approval("request-1", "reject")
+
+
+async def test_approval_write_failure_keeps_decision_retryable(tmp_path, monkeypatch):
+    from src.core.task_cards import CardWorker, TaskCard, TaskCardStore
+    worker = CardWorker()
+    worker._store = TaskCardStore(tmp_path)
+    card = TaskCard(prompt="test")
+    fut = worker.register_approval(card, "first", "demo", {}, "check")
+
+    def fail(card):
+        raise OSError("failed commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker._store, "save", fail)
+        with pytest.raises(OSError, match="failed commit"):
+            worker.decide_approval("first", "agree")
+    assert not fut.done() and "first" not in worker._approval_decisions
+    assert worker.pending_approval_card(card.id)["request_id"] == "first"
+    assert worker.decide_approval("first", "reject")
+    assert (await fut)["action"] == "reject"
+
+    second = worker.register_approval(card, "second", "demo", {}, "another")
+    worker.save_card(card)
+    assert worker.pending_approval_card(card.id)["request_id"] == "second"
+    assert not worker.decide_approval("first", "agree")
+    assert worker.decide_approval("second", "reject")
+    assert (await second)["action"] == "reject"

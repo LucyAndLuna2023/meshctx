@@ -326,19 +326,17 @@ async def approve_card(card_id: str, request: Request):
         raise HTTPException(400, "该任务卡当前无待审批操作")
     req_id = pending["request_id"]
     worker = _worker()
-    found = worker.decide_approval(req_id, action, text)
+    # Worker commits the transition before waking the runner. Writing a card
+    # here could overwrite a completed result or a new pending request.
+    try:
+        found = worker.decide_approval(req_id, action, text)
+    except OSError as exc:
+        raise HTTPException(503, "审批状态保存失败，请重试") from exc
     if not found:
         # 可能已超时/已处理 → 回读最新状态
         card2 = store.load(card_id)
         raise HTTPException(409, "审批请求已超时或已处理" if card2 and not card2.approval_pending
                            else "审批请求不存在")
-    # 立即落盘 pending=None (store RLock 原子写) → 轮询 UI 即刻看到"已决策",
-    # 防重复点击 409 (P2 002codex); worker 线程后续覆盖为完整终态, 无部分写
-    fresh = store.load(card_id)
-    if fresh is not None and fresh.approval_pending:
-        fresh.approval_pending = None
-        fresh.touch()
-        store.save(fresh)
     return {"card_id": card_id, "action": action, "decided": True}
 
 
