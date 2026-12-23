@@ -161,7 +161,7 @@ def make_approval_handlers(card, worker):
             # 超时自动拒绝 (对齐 run_agent_loop approval_timeout 语义)
             return await asyncio.wait_for(asyncio.shield(fut), timeout=120.0)
         except asyncio.TimeoutError:
-            return {"action": "reject", "text": "[审批超时] 用户未在时限内决策，操作已拒绝。"}
+            return w.expire_approval(card.id, request_id)
         except Exception:
             return {"action": "reject", "text": "[审批异常] 自动拒绝"}
 

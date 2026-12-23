@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import threading
 import time
 import uuid
@@ -168,7 +169,12 @@ class TaskCardStore:
         self._lock = threading.RLock()
 
     def _path(self, card_id: str) -> pathlib.Path:
-        return self._dir / f"{card_id}.json"
+        if not isinstance(card_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", card_id):
+            raise ValueError("Invalid task card ID")
+        path = self._dir / f"{card_id}.json"
+        if path.is_symlink():
+            raise ValueError("Task cards must be regular files")
+        return path
 
     def save(self, card: TaskCard) -> TaskCard:
         with self._lock:
@@ -176,7 +182,10 @@ class TaskCardStore:
         return card
 
     def load(self, card_id: str) -> Optional[TaskCard]:
-        p = self._path(card_id)
+        try:
+            p = self._path(card_id)
+        except ValueError:
+            return None
         if not p.exists():
             return None
         try:
@@ -199,7 +208,10 @@ class TaskCardStore:
             return True
 
     def delete(self, card_id: str) -> bool:
-        p = self._path(card_id)
+        try:
+            p = self._path(card_id)
+        except ValueError:
+            return False
         with self._lock:
             if p.exists():
                 try:
@@ -217,9 +229,8 @@ class TaskCardStore:
         out: List[TaskCard] = []
         with self._lock:
             for p in sorted(self._dir.glob("*.json")):
-                try:
-                    c = TaskCard.from_dict(json.loads(p.read_text(encoding="utf-8")))
-                except Exception:
+                c = self.load(p.stem)
+                if c is None or c.id != p.stem:
                     continue
                 if owner and c.owner != owner:
                     continue
@@ -736,6 +747,31 @@ class CardWorker:
         except RuntimeError:
             return False
         return True
+
+    def expire_approval(self, card_id: str, request_id: str) -> Dict[str, str]:
+        """Resolve a timeout on the waiting loop, serialized with API decisions."""
+        reject = {"action": "reject", "text": "[审批超时] 用户未在时限内决策，操作已拒绝。"}
+        with self._approval_lock:
+            # A concurrent decision can win before its scheduled callback runs.
+            if request_id in self._approval_decisions:
+                return dict(self._approval_decisions[request_id])
+            pending = self._approval_by_card.get(card_id)
+            if not pending or request_id not in pending:
+                return reject
+            pending.remove(request_id)
+            if not pending:
+                del self._approval_by_card[card_id]
+            fut = self._approval_futures.pop(request_id, None)
+            if fut is not None and not fut.done():
+                fut.cancel()
+            with self._cancel_lock:
+                self._approval_decided.add(card_id)
+            try:
+                self._store.resume_approval(card_id, request_id)
+            except OSError:
+                # The next worker save will also clear the expired pending state.
+                logger.exception("Failed to persist approval timeout for card %s", card_id)
+        return reject
 
     def _reject_card_approvals(self, card_id: str):
         """取消时对卡内全部挂起审批 future 投 reject, 即时解除 waiter 阻塞

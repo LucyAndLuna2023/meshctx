@@ -48,3 +48,21 @@ def test_manifest_and_publish_keep_tag(monkeypatch, change):
     else:
         assert result != 0
         assert len(requests) == 1 and state["draft"]
+
+
+def test_release_body_only_normalizes_newlines():
+    assert publish.same_body("a\r\nb", "a\nb")
+    assert not publish.same_body("a\nb", "a\nb ")
+
+
+def test_late_digest_must_not_mask_a_replaced_file(monkeypatch):
+    asset = dict(name="app", id=1, state="uploaded", size=30, digest=None)
+    rel = dict(id=10, tag_name="v1.2.3", draft=True, body="text", assets=[asset])
+    fresh = {**rel, "assets": [dict(asset, digest="sha256:" + "b" * 64)]}
+    monkeypatch.setattr(publish.time, "sleep", lambda _: None)
+    monkeypatch.setattr(publish, "_req", lambda *args: (200, fresh))
+    assert publish.wait_for_digests(rel, "/release", "") == fresh
+    fresh["assets"][0]["id"] = 2
+    assert publish.wait_for_digests(rel, "/release", "") is None
+    monkeypatch.setattr(publish, "_req", lambda *args: (200, rel))
+    assert publish.wait_for_digests(rel, "/release", "") is None

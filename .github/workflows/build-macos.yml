@@ -5,23 +5,25 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
-  # v3.136.22 根修: 移除 release published 触发器 — publish 事件会以 tag ref 重跑构建,
-  # 其 "Upload to Release" 条件 (startsWith tag) 为真 → 替换已发布 release 的资产
-  # (v3.136.19/.21 两次 post-publish macOS 资产被换, 002codex P1)。资产只应在 tag push 时构建。
+    inputs:
+      arm_runner:
+        description: Apple Silicon image
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-macos:
-    # 双架构: macos-15 = arm64(Apple Silicon), macos-15-intel = x86_64(Intel)
-    # 修复(2026-08-21): macos-13 已退役(队列永久 queued), macos-14 已弃用(2026-11-02 停用)
-    # → 改用 macos-15 / macos-15-intel, Intel 资产命名保持 -intel 后缀
+    # Build and test natively once per main revision. The tag verifies both artifacts.
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: ${{ inputs.arm_runner == 'macos-15' && 'macos-15' || 'macos-26' }}
             asset_suffix: ""
             expected_arch: "arm64"
           - runner: macos-15-intel
@@ -30,6 +32,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -75,47 +79,8 @@ jobs:
           # 最低兼容 macOS 12 (Intel/Apple Silicon 用户均覆盖)
           MACOSX_DEPLOYMENT_TARGET: '12.0'
         run: |
-          echo "==> 护城河: core 构建期从磁盘递归枚举显式 --hidden-import (杜绝 collect-submodules CI 静默失效)"
-          CORE_IMPORTS=""
-          CORE_COUNT=0
-          while IFS= read -r f; do
-            mod="${f#./}"; mod="${mod%.py}"; mod="${mod//\//.}"
-            CORE_IMPORTS="$CORE_IMPORTS --hidden-import src.core.$mod"
-            CORE_COUNT=$((CORE_COUNT+1))
-          done < <(cd src/core && find . -name '*.py' ! -path './__init__.py' | sort)
-          echo "enumerated core modules: $CORE_COUNT"
-          if [ "$CORE_COUNT" -lt 100 ]; then echo "FAIL: 闭源核心未落地 (src/core 模块过少)"; exit 1; fi
-          # 方案①(2026-08-21, 采纳 004 复核): 去掉 --onefile, 保留 --windowed
-          # PyInstaller 在 macOS 上 --onefile 只输出单文件 UNIX executable, 不生成 .app bundle;
-          # --windowed(默认 onedir) 生成 meshctx-desktop.app → DMG "拖入 Applications 即用" 才成立
-          # --icon 对 .app bundle 生效 (对 --onefile 单文件无效)
-          pyinstaller --windowed \
-            --name meshctx-desktop \
-            --icon logo.icns \
-            --add-data "meshctx.yaml:." \
-            --add-data "src/__init__.py:src" \
-            --add-data "src/core/__init__.py:src/core" \
-            --add-data "src/i18n_translations.json:src" \
-            --add-data "templates:templates" \
-            --add-data "static:static" \
-            --collect-submodules src \
-            --hidden-import src \
-            --hidden-import src.core \
-            --hidden-import src.main \
-            --hidden-import src.cli \
-            --hidden-import yaml \
-            --hidden-import openai \
-            --hidden-import httpx \
-            --hidden-import fastapi \
-            --hidden-import uvicorn \
-            --hidden-import jinja2 \
-            --hidden-import pydantic \
-            --hidden-import aiohttp \
-            --hidden-import webview \
-            --hidden-import cryptography \
-            --hidden-import cryptography.fernet \
-            $CORE_IMPORTS \
-            meshctx_desktop.py
+          pyinstaller --noconfirm packaging/macos/meshctx-desktop.spec
+          python tools/macos_release.py --check-app dist/meshctx-desktop.app
 
       - name: Verify build
         run: |
@@ -264,34 +229,58 @@ jobs:
             exit 1
           fi
 
-      - name: Upload Artifact (always)
-        uses: actions/upload-artifact@v4
+      - name: Check the application inside the disk image
+        run: |
+          set -eu
+          mounted=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "meshctx-macos${{ matrix.asset_suffix }}.dmg"
+          trap 'hdiutil detach "$mounted"' EXIT
+          python tools/macos_release.py --check-app "$mounted/meshctx.app"
+
+      - name: Record build inputs and file hashes
+        run: python tools/macos_release.py --manifest "${{ matrix.expected_arch }}"
+
+      - uses: actions/upload-artifact@v4
         with:
           name: meshctx-macos${{ matrix.asset_suffix }}
+          if-no-files-found: error
+          retention-days: 30
           path: |
             meshctx-macos${{ matrix.asset_suffix }}.tar.gz
             meshctx-macos${{ matrix.asset_suffix }}.dmg
             meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz
-          retention-days: 7
+            macos-build.json
 
-      - name: Generate checksums (SOP R5)
+  release-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Identify the matching private core tag
+        env:
+          GH_TOKEN: ${{ secrets.MESHCTX_CORE_TOKEN }}
         run: |
-          # 仅本 job 发布资产 (勿哈希工作区源码文件 meshctx_desktop.py/nsi/spec/yaml → 杂散 sidecar)
-          for f in meshctx-macos${{ matrix.asset_suffix }}.tar.gz meshctx-macos${{ matrix.asset_suffix }}.dmg meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz; do
-            [ -f "$f" ] || continue
-            [ -f "$f.sha256" ] || sha256sum "$f" > "$f.sha256"
-          done
-
-      - name: Upload to Release (tag only)
-        if: startsWith(github.ref, 'refs/tags/')
+          set -euo pipefail
+          ref=$(gh api "repos/LucyAndLuna2023/meshctx-core/git/ref/tags/core/$GITHUB_REF_NAME" --jq '.object.sha')
+          [[ $ref =~ ^[a-f0-9]{40}$ ]]
+          printf 'CORE_FINGERPRINT=%s\n' "$(printf %s "$ref" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Verify native macOS runs, source and core revisions, and all artifact hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/macos_release.py --prepare release-mac
+      - name: Upload verified packages to the draft only
         uses: softprops/action-gh-release@v2
         with:
-          update_release: true
-          draft: true  # v3.135.12: 全 checks 绿后 publish job 发布
-          files: |
-            meshctx-macos${{ matrix.asset_suffix }}.tar.gz
-            meshctx-macos${{ matrix.asset_suffix }}.dmg
-            meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz
-            *.sha256
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          draft: true
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          files: release-mac/*

@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 import sys
 import hashlib
 import re
@@ -69,6 +70,31 @@ def tag_sha(repo: str, tag: str, tok: str) -> str:
     return ref["object"]["sha"]
 
 
+def same_body(first, second):
+    """Only tolerate CRLF normalization. Content and whitespace must otherwise match."""
+    return first.replace("\r\n", "\n") == second.replace("\r\n", "\n")
+
+
+def wait_for_digests(rel, path, tok):
+    """Allow asynchronous GitHub digest calculation, without accepting asset replacement."""
+    def inventory(row):
+        return sorted((a["id"], a["name"], a["size"], a["state"]) for a in row["assets"])
+
+    for delay in (1, 2, 4):
+        if all(a.get("digest") for a in rel["assets"] if not a["name"].endswith(".sha256")):
+            break
+        time.sleep(delay)
+        _, fresh = _req(path, tok)
+        known = {a["id"]: a["digest"] for a in rel["assets"] if a.get("digest")}
+        if (any(fresh.get(k) != rel.get(k) for k in ("id", "draft", "published_at", "tag_name"))
+                or not same_body(fresh.get("body") or "", rel.get("body") or "")
+                or inventory(fresh) != inventory(rel)
+                or any(a.get("digest") != known[a["id"]] for a in fresh["assets"] if a["id"] in known)):
+            return None
+        rel = fresh
+    return rel if all(a.get("digest") for a in rel["assets"] if not a["name"].endswith(".sha256")) else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="LucyAndLuna2023/meshctx")
@@ -108,6 +134,11 @@ def main() -> int:
         print(f"  [{'✓' if v else '✗'}] {k}")
     if not all(checks.values()):
         print("🔴 final no-drift 未过 — 拒绝发布")
+        return 1
+
+    rel = wait_for_digests(rel, f"/repos/{args.repo}/releases/{rid}", tok)
+    if rel is None:
+        print("草稿发生变更或 GitHub 尚未提供完整摘要，停止发布")
         return 1
 
     # F-E (002meshctx): 资产 SHA256 清单 — 发布前后都可复核 (sidecar .sha256 为 CI 生成值)
@@ -193,7 +224,7 @@ def main() -> int:
     _, current = _req(path, tok)
     if not (current["id"] == rid and current["draft"] is True and not current.get("published_at")
             and current["tag_name"] == args.tag and tag_sha(args.repo, args.tag, tok) == sha
-            and current["body"] == body and all(line in body.splitlines() for line in sha_list_lines)
+            and same_body(current["body"], body) and all(line in body.splitlines() for line in sha_list_lines)
             and assets(current) == assets(rel)):
         print("🔴 草稿、标签或资产已改变，停止发布")
         return 1
@@ -207,7 +238,7 @@ def main() -> int:
     post = {
         "按 ID 复查 draft=false": after["draft"] is False,
         "版本标签不变": after["tag_name"] == args.tag and tag_sha(args.repo, args.tag, tok) == sha,
-        "说明与资产不变": after["body"] == body and assets(after) == assets(rel),
+        "说明与资产不变": same_body(after["body"], body) and assets(after) == assets(rel),
         "published_at 非空": bool(after.get("published_at")),
         f"assets 仍 {len(before_ids)} (不掉包)": len(after["assets"]) == len(before_ids),
         "asset IDs 零漂移": after_ids == before_ids,

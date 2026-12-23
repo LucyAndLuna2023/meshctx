@@ -1,3 +1,10 @@
+## [v3.137.26] - 2026-12-23 (release candidate)
+
+- Set both macOS bundle versions before signing. Check the app and mounted disk image on Apple Silicon and Intel.
+- Build native packages once on main. The tag workflow verifies the successful main run, source and core revisions, target architectures and file hashes before attaching those packages to the draft.
+- Retire timed-out approvals before resuming tasks. Validate task card identifiers in the store and exclude symbolic links.
+- Move historical audit notes out of the served static directory. Allow delayed GitHub digests and CRLF normalization while still rejecting replaced assets and content changes.
+
 ## [v3.137.25] - 2026-12-23 (release candidate)
 
 - Supersede the unpublished v3.137.24 candidate. The Debian source package omitted the templates and static files required by the chat and memory pages.

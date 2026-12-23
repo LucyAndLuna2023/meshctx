@@ -214,3 +214,45 @@ async def test_approval_write_failure_keeps_decision_retryable(tmp_path, monkeyp
     assert not worker.decide_approval("first", "agree")
     assert worker.decide_approval("second", "reject")
     assert (await second)["action"] == "reject"
+
+
+async def test_timeout_retires_request_before_resuming_card(tmp_path, monkeypatch):
+    import asyncio
+    from src.core import task_cards as cards
+    from src.core.task_card_runner import make_approval_handlers
+
+    worker = cards.CardWorker()
+    worker._store = cards.TaskCardStore(tmp_path)
+    card = cards.TaskCard(prompt='test')
+    fut = worker.register_approval(card, 'expired', 'demo', {}, 'review')
+    monkeypatch.setattr(cards, 'get_card_worker', lambda: worker)
+    _, wait = make_approval_handlers(card, worker)
+
+    async def timeout(awaitable, timeout):
+        awaitable.cancel()
+        raise asyncio.TimeoutError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio, 'wait_for', timeout)
+        assert (await wait('expired'))['action'] == 'reject'
+    assert not worker.decide_approval('expired', 'agree')
+    assert fut.done()
+    worker.save_card(card)
+    assert worker.pending_approval_card(card.id) is None
+    assert worker._store.load(card.id).status == cards.CardStatus.RUNNING
+    next_fut = worker.register_approval(card, 'next', 'demo', {}, 'review')
+    assert worker.decide_approval('next', 'agree')
+    assert (await next_fut)['action'] == 'agree'
+
+
+def test_card_store_only_accepts_single_component_ids(tmp_path):
+    from src.core.task_cards import TaskCardStore, TaskCard
+    store = TaskCardStore(tmp_path)
+    card = store.save(TaskCard(id='demo-123_abc'))
+    assert store.load(card.id).id == card.id
+    for invalid in ('bad/name', 'bad\\name', ' ', 'a:b', '.'):
+        assert store.load(invalid) is None
+        assert store.delete(invalid) is False
+        with pytest.raises(ValueError):
+            store.save(TaskCard(id=invalid))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['demo-123_abc.json']
