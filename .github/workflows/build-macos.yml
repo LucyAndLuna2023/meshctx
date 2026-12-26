@@ -198,6 +198,9 @@ jobs:
           tar -czf meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz -C dist meshctx README.md
           ls -lh meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz
 
+      - name: Test the installer and installed CLI service on this Mac
+        run: python tools/smoke_macos_install.py
+
       - name: Package as .tar.gz
         if: success()
         run: |

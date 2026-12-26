@@ -1,3 +1,10 @@
+## [v3.137.27] - 2026-12-26
+
+- Install the full macOS CLI for Apple Silicon or Intel. Verify the download and exercise the embedded core before stopping a running service.
+- Preserve the existing installation when an asset is missing or invalid. A fresh install can select the published stable release if the source tag is newer. Use `--exact` to require this version.
+- Repair incomplete source installations by replacing the CLI and keeping the user's configuration, port and memory. Source installs require an explicit option.
+- Test the installer and the resulting local service with the actual release packages on both Mac architectures.
+
 ## [v3.137.26] - 2026-12-23 (release candidate)
 
 - Set both macOS bundle versions before signing. Check the app and mounted disk image on Apple Silicon and Intel.

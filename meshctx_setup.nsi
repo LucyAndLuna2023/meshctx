@@ -12,10 +12,10 @@ RequestExecutionLevel admin
 !define MUI_ICON "logo.ico"
 !define MUI_UNICON "logo.ico"
 
-!define VERSION "3.137.26"
-VIProductVersion "3.137.26.0"
-VIAddVersionKey "FileVersion" "3.137.26"
-VIAddVersionKey "ProductVersion" "3.137.26"
+!define VERSION "3.137.27"
+VIProductVersion "3.137.27.0"
+VIAddVersionKey "FileVersion" "3.137.27"
+VIAddVersionKey "ProductVersion" "3.137.27"
 VIAddVersionKey "ProductName" "MeshCtx Desktop"
 VIAddVersionKey "FileDescription" "MeshCtx Desktop Installer"
 
