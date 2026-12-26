@@ -50,7 +50,7 @@ r = subprocess.run([sys.executable, "-m", "pytest",
                     "tests/test_task_cards.py", "tests/test_project_integrity.py",
                     "tests/test_cascade_router.py", "tests/test_memory_integration.py",
                     "tests/test_revision_regressions.py", "tests/test_release_draft.py", "tests/test_macos_release.py",
-                    "tests/test_mac_install_release.py",
+                    "tests/test_mac_install_release.py", "tests/test_linux_install_release.py",
                     "-q", "-o", "addopts="],
                    cwd=ROOT, capture_output=True, text=True, timeout=600)
 ok = r.returncode == 0

@@ -23,6 +23,12 @@ def test_bundle_versions_and_bundled_code(tmp_path):
     with pytest.raises(ValueError):
         mac.check_app(tmp_path)
     plist.write_bytes(plistlib.dumps({'CFBundleShortVersionString': mac.VERSION, 'CFBundleVersion': mac.VERSION}))
+    with pytest.raises(ValueError, match='resource'):
+        mac.check_app(tmp_path)
+    docs = root / 'Resources/docs'
+    docs.mkdir()
+    for name in ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html'):
+        (docs / name).write_bytes((mac.ROOT / 'docs' / name).read_bytes())
     mac.check_app(tmp_path)
 
 

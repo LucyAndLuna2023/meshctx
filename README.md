@@ -113,6 +113,10 @@ meshctx setup    # Configure API keys
 meshctx start    # Start web service (http://localhost:3001)
 ```
 
+The Linux installer verifies the full CLI archive and its embedded core before replacing the program. Unavailable or invalid packages stop the installation. To use an offline archive, supply `MESHCTX_PORTABLE_FILE` and `MESHCTX_PORTABLE_SHA256`. The developer-only `MESHCTX_SRC_TARBALL` selects a local source archive explicitly. A public source archive alone lacks the private core.
+
+The Debian package provides the public source edition. Install it with `sudo apt install ./meshctx_<version>_all.deb` after substituting the version. It needs network access to install dependencies in a dedicated Python environment and binds to localhost by default.
+
 ### macOS
 
 ```bash

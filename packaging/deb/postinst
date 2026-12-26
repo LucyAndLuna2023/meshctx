@@ -1,10 +1,16 @@
 #!/bin/bash
-# Post-install script for meshctx .deb package
-set -e
-useradd -r -s /bin/false meshctx 2>/dev/null || true
-chown -R meshctx:meshctx /opt/meshctx
-pip3 install -r /opt/meshctx/requirements.txt 2>/dev/null || true
-systemctl daemon-reload
-echo "MeshCtx installed."
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "${1:-configure}" != configure ]; then exit 0; fi
+if ! id -u meshctx >/dev/null 2>&1; then
+    useradd --system --user-group --home-dir /var/lib/meshctx --shell /usr/sbin/nologin meshctx
+fi
+install -d -m 0750 -o meshctx -g "$(id -gn meshctx)" /var/lib/meshctx
+install -d -m 0755 -o root -g root /var/lib/meshctx-runtime
+/usr/lib/meshctx/setup-runtime /var/lib/meshctx-runtime /opt/meshctx/requirements.txt
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi
+echo "MeshCtx public source edition installed."
 echo "Start: systemctl start meshctx"
-echo "Web UI: http://localhost:3001/ui/chat"
+echo "Web UI: http://127.0.0.1:3001/ui/chat"

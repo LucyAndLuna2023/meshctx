@@ -677,7 +677,7 @@ T() {
 }
 
 INSTALL_DIR="${HOME}/.meshctx"
-VERSION="3.137.27"
+VERSION="3.137.28"
 REPO="LucyAndLuna2023/meshctx"
 SRC_URL="https://github.com/${REPO}/archive/refs/tags/v${VERSION}.tar.gz"
 # v3.137.8 (002codex B3 同步): 端口解析 = MESHCTX_PORT env > .env 持久化 > 3001;
@@ -1285,12 +1285,8 @@ if [ -n "${CONFIG_BACKUP}" ] && [ -d "${CONFIG_BACKUP}" ]; then
         cp -a "${CONFIG_BACKUP}/profiles" "${INSTALL_DIR}/" 2>/dev/null || true
     fi
     [ -f "${CONFIG_BACKUP}/.active_profile" ] && cp "${CONFIG_BACKUP}/.active_profile" "${INSTALL_DIR}/" 2>/dev/null || true
-    # 🔒 安全：永远不恢复旧密码
-    if [ -f "${INSTALL_DIR}/.env" ]; then
-        sed -i '' '/^MESHCTX_PASSWORD=/d' "${INSTALL_DIR}/.env" 2>/dev/null || true
-    fi
     rm -rf "${CONFIG_BACKUP}"
-    [ "${RESTORED}" = "0" ] || echo -e "  ${GREEN}✓${NC} User config restored (password reset)"
+    [ "${RESTORED}" = "0" ] || echo -e "  ${GREEN}✓${NC} User config restored"
 fi
 
 # Source builds use the same selective overlay as the release pipeline.

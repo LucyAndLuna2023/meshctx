@@ -16,6 +16,8 @@ extra = ['src', 'src.core', 'src.main', 'src.cli', 'yaml', 'openai', 'httpx', 'f
 data = [('meshctx.yaml', '.'), ('src/__init__.py', 'src'),
         ('src/core/__init__.py', 'src/core'), ('src/i18n_translations.json', 'src'),
         ('templates', 'templates'), ('static', 'static')]
+data.extend((f'docs/{name}', 'docs') for name in
+            ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html'))
 a = Analysis([str(root / 'meshctx_desktop.py')], pathex=[str(root)],
              datas=[(str(root / src), dest) for src, dest in data],
              hiddenimports=sorted(set(collect_submodules('src') + core + extra)))

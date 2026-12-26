@@ -147,6 +147,11 @@ jobs:
             --add-data "src/i18n_translations.json:src" \
             --add-data "templates:templates" \
             --add-data "static:static" \
+            --add-data "docs/auth.js:docs" \
+            --add-data "docs/auth.css:docs" \
+            --add-data "docs/legal-i18n.js:docs" \
+            --add-data "docs/getting-started.html:docs" \
+            --add-data "docs/profile.html:docs" \
             --collect-submodules src \
             --hidden-import src \
             --hidden-import src.core \
@@ -199,7 +204,7 @@ jobs:
           ls -lh meshctx-macos-cli${{ matrix.asset_suffix }}.tar.gz
 
       - name: Test the installer and installed CLI service on this Mac
-        run: python tools/smoke_macos_install.py
+        run: python tools/smoke_portable_install.py
 
       - name: Package as .tar.gz
         if: success()

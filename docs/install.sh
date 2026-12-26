@@ -216,16 +216,16 @@ T() {
         ;;
     config_restored)
         case "$LANG_CHOICE" in
-            zh) echo '配置已恢复（API Key 已保留，密码已重置）' ;;
-            en) echo 'Config restored (API Keys preserved, password reset)' ;;
-            ja) echo '設定を復元しました（APIキー保持、パスワードリセット）' ;;
-            ko) echo '설정 복원됨 (API 키 보존, 비밀번호 초기화)' ;;
-            fr) echo 'Configuration restaurée (clés API conservées, mot de passe réinitialisé)' ;;
-            de) echo 'Konfiguration wiederhergestellt (API-Keys erhalten, Passwort zurückgesetzt)' ;;
-            es) echo 'Configuración restaurada (claves API conservadas, contraseña restablecida)' ;;
-            it) echo 'Configurazione ripristinata (API Key conservate, password reimpostata)' ;;
-            ar) echo 'تمت استعادة الإعدادات (مفاتيح API محفوظة، تم إعادة تعيين كلمة المرور)' ;;
-            ru) echo 'Настройки восстановлены (ключи API сохранены, пароль сброшен)' ;;
+            zh) echo '配置已恢复' ;;
+            en) echo 'Config restored' ;;
+            ja) echo '設定を復元しました' ;;
+            ko) echo '설정 복원됨' ;;
+            fr) echo 'Configuration restaurée' ;;
+            de) echo 'Konfiguration wiederhergestellt' ;;
+            es) echo 'Configuración restaurada' ;;
+            it) echo 'Configurazione ripristinata' ;;
+            ar) echo 'تمت استعادة الإعدادات' ;;
+            ru) echo 'Настройки восстановлены' ;;
         esac
         ;;
     no_python_found)
@@ -527,9 +527,9 @@ T() {
 }
 
 INSTALL_DIR="${HOME}/.meshctx"
-VERSION="3.137.27"
+VERSION="3.137.28"
 REPO="LucyAndLuna2023/meshctx"
-SRC_URL="https://github.com/${REPO}/archive/refs/tags/v${VERSION}.tar.gz"
+
 # v3.137.8 (codex 需求锁定): 端口解析 = MESHCTX_PORT env > ~/.meshctx/.env 持久化 > 默认 3001
 # 默认不漂移; 持久化仅由显式 opt-in 写入
 # v3.137.8 (002codex B3): 无效持久化端口必须受控报错 (此前静默回退 3001 照样
@@ -565,16 +565,131 @@ echo -e "  ${CYAN}  ╚═══════════════════
 echo ""
 
 # ── 停止旧版本 ──────────────────────────────────────
+# Choose a verified package before touching an existing service or user data.
+fail_install() { printf 'MeshCtx: %s\n' "$*" >&2; exit 1; }
+PORTABLE_MODE=1
+WORK=""
+CLI="$INSTALL_DIR/meshctx-linux"
+SWAPPING=0
+HAD_CLI=0
+LAUNCHER_SWAP=0
+HAD_LAUNCHER=0
+cleanup_install() {
+    local rc=$? restore=0
+    trap - EXIT INT TERM HUP
+    set +e
+    if [ "$rc" -ne 0 ]; then
+        if [ "$LAUNCHER_SWAP" = 1 ]; then
+            if [ -e "$WORK/old-launcher" ] || [ -L "$WORK/old-launcher" ]; then
+                mv -Tf -- "$WORK/old-launcher" "$HOME/bin/meshctx" || restore=1
+            elif [ "$HAD_LAUNCHER" = 0 ]; then
+                rm -f -- "$HOME/bin/meshctx"
+            fi
+        fi
+        if [ "$SWAPPING" = 1 ]; then
+            if [ -e "$WORK/previous" ] || [ -L "$WORK/previous" ]; then
+                if [ -e "$CLI" ] || [ -L "$CLI" ]; then
+                    mv -T -- "$CLI" "$WORK/failed" || restore=1
+                fi
+                mv -T -- "$WORK/previous" "$CLI" || restore=1
+            elif [ "$HAD_CLI" = 0 ] && [ -e "$CLI" ]; then
+                mv -T -- "$CLI" "$WORK/failed" || restore=1
+            fi
+        fi
+    fi
+    if [ "$restore" = 0 ]; then
+        rm -rf -- "$WORK"
+    else
+        echo "Could not restore all files. Recovery directory: $WORK" >&2
+    fi
+    exit "$rc"
+}
+
+probe_cli() {
+    local dir="$1" home output resource
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/meshctx" ] &&
+        [ -x "$dir/meshctx" ] && [ ! -L "$dir/meshctx" ] ||
+        fail_install "Missing Linux CLI executable."
+    for resource in auth.js auth.css getting-started.html legal-i18n.js profile.html; do
+        [ -s "$dir/_internal/docs/$resource" ] || fail_install "Incomplete web resources: $resource."
+    done
+    home=$(mktemp -d "$WORK/probe.XXXXXXXX")
+    if ! output=$(cd "$home" &&
+        unset MESHCTX_HOME MESHCTX_CONFIG MESHCTX_DIR MESHCTX_PROFILE MESHCTX_DATA_DIR MESHCTX_QUIET &&
+        HOME="$home" PYTHONWARNINGS=default "$dir/meshctx" model add deepseek:chat --key sk-gate-verify 2>&1); then
+        fail_install "Linux CLI startup probe failed."
+    fi
+    if grep -qi 'STUB mode' <<<"$output" || ! grep -q 'enc:' "$home/.meshctx/config.yaml" 2>/dev/null; then
+        fail_install "Linux CLI failed the embedded core check."
+    fi
+}
+
+prepare_linux_package() {
+    local url expected archive mirror have=0
+    archive="$WORK/meshctx-linux.tar.gz"
+    url="${MESHCTX_PORTABLE_URL:-https://github.com/$REPO/releases/download/v$VERSION/meshctx-linux.tar.gz}"
+    expected="${MESHCTX_PORTABLE_SHA256:-}"
+    if [ -n "${MESHCTX_PORTABLE_FILE:-}" ]; then
+        [ -z "${MESHCTX_PORTABLE_URL:-}" ] || fail_install "Choose one package source."
+        [ -n "$expected" ] || fail_install "Set MESHCTX_PORTABLE_SHA256 for a local archive."
+        cp -- "$MESHCTX_PORTABLE_FILE" "$archive" || fail_install "Cannot read local archive."
+    else
+        if [ -z "$expected" ]; then
+            case "$url" in https://*) ;; *) fail_install "A trusted SHA-256 is required for local packages." ;; esac
+            _dl "$url.sha256" "$WORK/checksum" || fail_install "No public Linux checksum for v$VERSION. Check GitHub Releases. Existing installation unchanged."
+            expected=$(awk 'NR==1 {print $1}' "$WORK/checksum")
+        fi
+        [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || fail_install "Invalid Linux SHA-256."
+        if _dl "$url" "$archive"; then
+            have=1
+        elif [ -z "${MESHCTX_PORTABLE_URL:-}" ]; then
+            # Mirrors supply only the binary, never the trusted checksum.
+            for mirror in https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/; do
+                if _dl "$mirror$url" "$archive"; then have=1; break; fi
+            done
+        fi
+        [ "$have" = 1 ] || fail_install "Full Linux download failed. Existing installation unchanged."
+    fi
+    [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || fail_install "Invalid Linux SHA-256."
+    printf '%s  meshctx-linux.tar.gz\n' "$expected" | (cd "$WORK" && sha256sum -c -) ||
+        fail_install "Checksum mismatch. Existing installation unchanged."
+    mkdir "$WORK/unpack"
+    tar -xzf "$archive" -C "$WORK/unpack" --no-same-owner --no-same-permissions meshctx-linux ||
+        fail_install "Cannot extract Linux package."
+    probe_cli "$WORK/unpack/meshctx-linux"
+}
+_dl() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --proto '=https,file' --proto-redir '=https' --connect-timeout 20 --max-time 900 --retry 2 -o "$2" "$1"
+    else
+        wget -q --https-only --timeout=120 --tries=2 -O "$2" "$1"
+    fi
+}
+if [ "${MESHCTX_PREFLIGHT_ONLY:-0}" != 1 ]; then
+    case "$#:${1:-}" in 0:|1:--exact) ;; *) fail_install "Unsupported installer options." ;; esac
+    WORK=$(mktemp -d "$HOME/.meshctx-install.XXXXXXXX")
+    trap cleanup_install EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    if [ -n "${MESHCTX_SRC_TARBALL:-}" ]; then
+        [ "$#" = 0 ] && [ -z "${MESHCTX_PORTABLE_URL:-}${MESHCTX_PORTABLE_FILE:-}${MESHCTX_PORTABLE_SHA256:-}" ] ||
+            fail_install "Choose either explicit source or a packaged release."
+        PORTABLE_MODE=0
+        TARBALL="$WORK/meshctx-src.tar.gz"
+        cp -- "$MESHCTX_SRC_TARBALL" "$TARBALL"
+        tar tzf "$TARBALL" >/dev/null || fail_install "Invalid source archive."
+        echo "Explicit source install selected. The public source alone does not include the private core."
+    else
+        echo "Verifying full Linux package v$VERSION before installation."
+        prepare_linux_package
+    fi
+fi
+
 echo -e "${CYAN}[1/5]${NC} $(T step_stop)"
 KILLED=0
 # 停止本机 uvicorn
 # v3.137.8: 归属判据见 _owned_check (cwd 在 ${INSTALL_DIR} 之下的前缀匹配)
-for _pid in $(pgrep -f "uvicorn.*src.main" 2>/dev/null); do
-    if _owned_check "$_pid"; then
-        kill -9 "$_pid" 2>/dev/null || true
-        KILLED=1
-    fi
-done
 # 停止 meshctx 产品 CLI 进程 — v3.137.8 (002codex B1 实杀实证): pkill 模式杀掉了
 # foreign 的 python3 -m src.cli (live probe BEFORE_ALIVE=0 AFTER_ALIVE=1)。
 # v3.137.8 (002codex B1 终版): 归属判据 = 进程 cwd 在本安装目录 ${INSTALL_DIR} 之下
@@ -598,6 +713,12 @@ _owned_check() {
     esac
     return 1
 }
+for _pid in $(pgrep -f "uvicorn.*src.main" 2>/dev/null); do
+    if _owned_check "$_pid"; then
+        kill -9 "$_pid" 2>/dev/null || true
+        KILLED=1
+    fi
+done
 for _pid in $(pgrep -f "python3? -m src\.cli" 2>/dev/null); do
     if _owned_check "$_pid"; then
         kill -9 "$_pid" 2>/dev/null || true
@@ -805,85 +926,11 @@ if [ "$PY_OK" = "0" ]; then
 fi
 echo -e "  ${GREEN}✓${NC} Python ${PY_VER}"
 
-# ── Download ────────────────────────────────────────────
-echo -e "${CYAN}[3/5]${NC} $(T step_download) ${VERSION}..."
-TMPDIR=$(mktemp -d)
-TARBALL="${TMPDIR}/meshctx-src.tar.gz"
-PORTABLE_TARBALL="${TMPDIR}/meshctx-linux.tar.gz"
-PORTABLE_URL="${MESHCTX_PORTABLE_URL:-https://github.com/${REPO}/releases/download/v${VERSION}/meshctx-linux.tar.gz}"
-PORTABLE_OK=0
-trap "rm -rf ${TMPDIR}" EXIT
-
-# 护城河(2026-08-23): 默认下载 PyInstaller 封装资产 meshctx-linux.tar.gz —
-# 闭源核心已编译进包(无明文源码), 一次装好完整产品; 资产不可用(旧版本/网络)时回退源码包+token 安装
-# github.com 主站在国内常不可达 → 直连失败后依次尝试公共加速镜像（仅对 github.com 官方 URL 生效，不含 token）
-GIT_MIRRORS="https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/"
-
-_fetch_url() {
-    _url="$1"; _out="$2"
-    _dl() {
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsSL --connect-timeout 30 --max-time 900 --retry 1 -o "${_out}" "${1}" 2>/dev/null
-        elif command -v wget >/dev/null 2>&1; then
-            wget -q --timeout=120 --tries=2 -O "${_out}" "${1}" 2>/dev/null
-        else
-            return 1
-        fi
-    }
-    # 下载 + tarball 完整性校验（ghproxy.net 等镜像可能截断，损坏包换下一镜像）
-    _dl_ok() {
-        _dl "$1" && tar tzf "${_out}" >/dev/null 2>&1
-    }
-    if _dl_ok "${_url}"; then return 0; fi
-    case "${_url}" in
-        https://github.com/*)
-            for _m in ${GIT_MIRRORS}; do
-                echo -e "  ${YELLOW}→${NC} Direct download failed or incomplete, trying mirror ${_m} ..."
-                if _dl_ok "${_m}${_url}"; then return 0; fi
-            done
-            ;;
-    esac
-    return 1
-}
-
-DOWNLOAD_OK=0
-if [ -z "$MESHCTX_SRC_TARBALL" ]; then
-    _fetch_url "${PORTABLE_URL}" "${PORTABLE_TARBALL}" && PORTABLE_OK=1
-fi
-if [ "$PORTABLE_OK" = "1" ]; then
-    # 封装资产校验: 必须含 meshctx-linux/meshctx 可执行 (PyInstaller onedir 结构)
-    if tar tzf "${PORTABLE_TARBALL}" 2>/dev/null | grep -q "meshctx-linux/meshctx$"; then
-        TARBALL="${PORTABLE_TARBALL}"
-        echo -e "  ${GREEN}✓${NC} $(T download_ok) full portable build ($(du -h "${TARBALL}" | cut -f1))"
-    else
-        PORTABLE_OK=0
-        echo -e "  ${YELLOW}⚠${NC} Portable build structure abnormal, falling back to source package..."
-    fi
-fi
-if [ "$PORTABLE_OK" != "1" ]; then
-    # 支持本地预置源码包（离线/受限网络环境：GitHub 不可直连时）
-    if [ -n "$MESHCTX_SRC_TARBALL" ] && [ -f "$MESHCTX_SRC_TARBALL" ]; then
-        cp "$MESHCTX_SRC_TARBALL" "$TARBALL" && DOWNLOAD_OK=1
-    else
-        _fetch_url "${SRC_URL}" "${TARBALL}" && DOWNLOAD_OK=1
-    fi
-    if [ "$DOWNLOAD_OK" != "1" ]; then
-        echo -e "${RED}✗ $(T download_fail)${NC}"
-        echo "  $(T download_fail_hint)"
-        echo "  ${PORTABLE_URL}"
-        echo "  ${SRC_URL}"
-        exit 1
-    fi
-    echo -e "  ${GREEN}✓${NC} $(T download_ok) ($(du -h "${TARBALL}" | cut -f1))"
-fi
-PORTABLE_MODE="$PORTABLE_OK"
-
-# ── Backup user config ────────────────────────────────────
-echo -e "${CYAN}[4/6]${NC} $(T step_install)"
+echo -e "${CYAN}[3/5]${NC} Installing verified files"
 CONFIG_BACKUP=""
-if [ -d "${INSTALL_DIR}" ]; then
+if [ "$PORTABLE_MODE" != 1 ] && [ -d "${INSTALL_DIR}" ]; then
     # 备份用户的重要配置文件（Key、模型配置等）
-    CONFIG_BACKUP=$(mktemp -d)
+    CONFIG_BACKUP=$(mktemp -d "$WORK/config.XXXXXXXX")
     for f in config.yaml .env provider_config.json; do
         if [ -f "${INSTALL_DIR}/${f}" ]; then
             cp "${INSTALL_DIR}/${f}" "${CONFIG_BACKUP}/${f}" 2>/dev/null || true
@@ -914,29 +961,14 @@ fi
 mkdir -p "${INSTALL_DIR}"
 
 if [ "$PORTABLE_MODE" = "1" ]; then
-    tar xzf "${TARBALL}" -C "${INSTALL_DIR}" --exclude='config.yaml' --exclude='.env' --exclude='provider_config.json' --exclude='data' --exclude='memories' --exclude='conversations' --exclude='agents' --exclude='profiles' --exclude='trajectories' --exclude='web3_journal' --exclude='knowledge' --exclude='goals' --exclude='genomes' --exclude='heartbeats' --exclude='backups' --exclude='diff_backups' --exclude='crew_templates' --exclude='archives' --exclude='.history_' --exclude='.active_profile' --exclude='hub_env.json' --exclude='*.jsonl' --exclude='.git' || {
-        echo -e "${RED}✗ $(T extract_fail)${NC}"; exit 1
-    }
-    if [ ! -x "${INSTALL_DIR}/meshctx-linux/meshctx" ]; then
-        echo -e "${RED}✗ Portable build missing meshctx executable${NC}"; exit 1
-    fi
-    # 护城河校验: 封装资产必须含闭源核心（缺核心 = stub, 不得安装为"完整版"）
-    VHOME=$(mktemp -d)
-    if ! _PROBE=$(HOME="$VHOME" "${INSTALL_DIR}/meshctx-linux/meshctx" model add deepseek:v4-flash --key sk-gate-verify 2>&1); then
-        echo -e "${RED}✗ Portable build probe failed (binary cannot run / missing libraries?)${NC}"
-        echo "$_PROBE" | tail -5
-        rm -rf "$VHOME"
-        exit 1
-    fi
-    rm -rf "$VHOME"
-    if echo "$_PROBE" | grep -q "STUB mode"; then
-        echo -e "${RED}✗ Portable build missing closed-source core (stub) — full product must include the core, use a new release asset with the core${NC}"
-        echo "$_PROBE" | tail -5
-        exit 1
-    fi
-    echo -e "  ${GREEN}✓${NC} Portable build includes closed-source core (full build)"
+    if [ -e "$CLI" ] || [ -L "$CLI" ]; then HAD_CLI=1; fi
+    SWAPPING=1
+    if [ "$HAD_CLI" = 1 ]; then mv -T -- "$CLI" "$WORK/previous"; fi
+    mv -T -- "$WORK/unpack/meshctx-linux" "$CLI"
+    probe_cli "$CLI"
+    echo "Portable build includes closed-source core (full build)"
 else
-    _SOURCE_STAGE=$(mktemp -d "${TMPDIR}/meshctx-source.XXXXXXXX") || exit 1
+    _SOURCE_STAGE=$(mktemp -d "$WORK/meshctx-source.XXXXXXXX") || exit 1
     tar xzf "${TARBALL}" -C "${_SOURCE_STAGE}" --exclude='config.yaml' --exclude='.env' --exclude='provider_config.json' --exclude='data' --exclude='memories' --exclude='conversations' --exclude='agents' --exclude='profiles' --exclude='trajectories' --exclude='web3_journal' --exclude='knowledge' --exclude='goals' --exclude='genomes' --exclude='heartbeats' --exclude='backups' --exclude='diff_backups' --exclude='crew_templates' --exclude='archives' --exclude='.history_' --exclude='.active_profile' --exclude='hub_env.json' --exclude='*.jsonl' --exclude='.git' || {
         echo -e "${RED}✗ Extraction failed${NC}"; exit 1
     }
@@ -1059,10 +1091,6 @@ if [ -n "$CONFIG_BACKUP" ] && [ -d "$CONFIG_BACKUP" ]; then
             RESTORED=1
         fi
     done
-    # 🔒 安全: 永远不恢复旧密码，新安装默认无需密码
-    if [ -f "${INSTALL_DIR}/.env" ]; then
-        sed -i '/^MESHCTX_PASSWORD=/d' "${INSTALL_DIR}/.env" 2>/dev/null || true
-    fi
     rm -rf "$CONFIG_BACKUP"
     [ "$RESTORED" = "0" ] || echo -e "  ${GREEN}✓${NC} $(T config_restored)"
 fi
@@ -1141,7 +1169,7 @@ fi
 # meshctx 命令
 mkdir -p ~/bin
 if [ "$PORTABLE_MODE" = "1" ]; then
-cat > ~/bin/meshctx << 'SCRIPT'
+cat > "$WORK/launcher" << 'SCRIPT'
 #!/bin/bash
 if [ -f ~/.meshctx/.env ]; then
   set -a; source ~/.meshctx/.env; set +a
@@ -1149,7 +1177,7 @@ fi
 exec ~/.meshctx/meshctx-linux/meshctx "$@"
 SCRIPT
 else
-cat > ~/bin/meshctx << 'SCRIPT'
+cat > "$WORK/launcher" << 'SCRIPT'
 #!/bin/bash
 if [ -f ~/.meshctx/.env ]; then
   set -a; source ~/.meshctx/.env; set +a
@@ -1157,7 +1185,14 @@ fi
 cd ~/.meshctx && source venv/bin/activate && python -m src.cli "$@"
 SCRIPT
 fi
-chmod +x ~/bin/meshctx
+chmod 755 "$WORK/launcher"
+if [ -e "$HOME/bin/meshctx" ] || [ -L "$HOME/bin/meshctx" ]; then
+    [ ! -d "$HOME/bin/meshctx" ] || fail_install "CLI launcher path is a directory."
+    HAD_LAUNCHER=1
+    cp -a -- "$HOME/bin/meshctx" "$WORK/old-launcher"
+fi
+LAUNCHER_SWAP=1
+mv -Tf -- "$WORK/launcher" "$HOME/bin/meshctx"
 
 # PATH — 支持 bash/zsh/fish
 SHELL_RC=""
@@ -1169,23 +1204,17 @@ for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile";
 done
 [ -z "$SHELL_RC" ] && SHELL_RC="$HOME/.bashrc"
 
-if ! echo "$PATH" | grep -q "$HOME/bin"; then
+if ! grep -qF '$HOME/bin' "$SHELL_RC" 2>/dev/null; then
     echo "export PATH=\"\$HOME/bin:\$PATH\"" >> "$SHELL_RC"
 fi
 export PATH="$HOME/bin:$PATH"
 
-# 系统级 symlink — 不强制 sudo，优先用 ~/.local/bin（用户可写）
+# Some distributions already link ~/bin to ~/.local/bin.
 SYMLINK_OK=0
-for _dir in "$HOME/.local/bin" "$HOME/bin"; do
-    if [ -d "$_dir" ] && [ -w "$_dir" ]; then
-        ln -sf "$HOME/bin/meshctx" "$_dir/meshctx" 2>/dev/null && SYMLINK_OK=1 && break
-    fi
-done
-# 兜底：/usr/local/bin 可写则写，否则跳过（不再弹 sudo）
-if [ "$SYMLINK_OK" = "0" ]; then
-    if [ -w /usr/local/bin ]; then
-        ln -sf "$HOME/bin/meshctx" /usr/local/bin/meshctx 2>/dev/null && SYMLINK_OK=1
-    fi
+mkdir -p "$HOME/.local/bin"
+if [ "$HOME/bin" -ef "$HOME/.local/bin" ] ||
+    ln -sfnT "$HOME/bin/meshctx" "$HOME/.local/bin/meshctx" 2>/dev/null; then
+    SYMLINK_OK=1
 fi
 
 echo -e "  ${GREEN}✓${NC} $(T install_done)"
@@ -1252,14 +1281,8 @@ echo -e "${GREEN}║          $(T install_banner)                     ║${NC}"
 echo -e "${GREEN}║                                                  ║${NC}"
 echo -e "${GREEN}╚══════════════════════════════════════════════════╝${NC}"
 echo ""
-# v3.137.8 免登录保证: 无条件清除两处 .env 的密码残留(不只备份恢复分支)。
-# 密码残留会使 UI 弹登录页(设计上仅公网部署需要手动设置 MESHCTX_PASSWORD)。
-sed -i '/^MESHCTX_PASSWORD=/d' "${INSTALL_DIR}/.env" 2>/dev/null || true
-sed -i '/^MESHCTX_PASSWORD=/d' "${HOME}/.meshctx/.env" 2>/dev/null || true
-case "$LANG_CHOICE" in
-    zh) echo -e "  ${GREEN}✓${NC} 认证: 免登录 (本机/局域网直接可用; 公网部署可手动设置 MESHCTX_PASSWORD)" ;;
-    *)  echo -e "  ${GREEN}✓${NC} Auth: password-free (local/LAN direct access; set MESHCTX_PASSWORD manually for public deploys)" ;;
-esac
+echo "Existing login and port settings have been preserved."
+
 if [ "$KILLED" = "1" ]; then
     echo -e "  ${GREEN}✓${NC} $(T auto_stopped)"
 fi

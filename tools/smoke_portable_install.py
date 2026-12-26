@@ -1,4 +1,4 @@
-"""Install the native CLI in a temporary home and run its LaunchAgent command."""
+"""Install the packaged CLI in a temporary home and run the installed service."""
 import json
 from pathlib import Path
 import platform
@@ -14,7 +14,9 @@ from macos_release import ROOT, VERSION, check, digest, packages
 
 
 def smoke(home):
-    archive = ROOT / packages(platform.machine())[1]
+    mac = sys.platform == "darwin"
+    archive = ROOT / (packages(platform.machine())[1] if mac else "meshctx-linux.tar.gz")
+    installer = ROOT / ("install-mac.sh" if mac else "install.sh")
     data = home / ".meshctx"
     (data / "memories").mkdir(parents=True)
     (home / ".local/bin").mkdir(parents=True)
@@ -32,7 +34,7 @@ def smoke(home):
     # We execute the generated plist explicitly and own the process lifetime below.
     tools = home / "tools"
     tools.mkdir()
-    for cmd in ("launchctl", "pgrep", "lsof", "nohup", "curl"):
+    for cmd in ("launchctl", "pgrep", "lsof", "nohup", "curl", "ss"):
         (tools / cmd).symlink_to("/usr/bin/false")
     (tools / "sleep").symlink_to("/usr/bin/true")
     system = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -40,17 +42,21 @@ def smoke(home):
     install_env = dict(env, PATH=f"{tools}:{system}", MESHCTX_PORTABLE_FILE=str(archive),
                        MESHCTX_PORTABLE_SHA256=digest(archive))
     subprocess.run(["/bin/bash", "-s", "--", "--exact"], cwd=home, env=install_env,
-                   input=(ROOT / "install-mac.sh").read_bytes(), timeout=180, check=True)
+                   input=installer.read_bytes(), timeout=180, check=True)
     for path, value in keep.items():
         check(path.read_text() == value, f"Changed user data: {path.name}")
     check(not (data / "config.yaml").exists(), "Probe used the real profile")
-    agent = home / "Library/LaunchAgents/com.meshctx.server.plist"
-    launch = plistlib.loads(agent.read_bytes())
-    args = launch["ProgramArguments"]
-    check(args == [str(data / "meshctx/meshctx"), "start", "--port", str(port)],
-          "Wrong program or port")
-    check(launch["WorkingDirectory"] == str(data), "Wrong working directory")
-    env.update(launch["EnvironmentVariables"])
+    if mac:
+        agent = home / "Library/LaunchAgents/com.meshctx.server.plist"
+        launch = plistlib.loads(agent.read_bytes())
+        args = launch["ProgramArguments"]
+        check(args == [str(data / "meshctx/meshctx"), "start", "--port", str(port)],
+              "Wrong program or port")
+        check(launch["WorkingDirectory"] == str(data), "Wrong working directory")
+        env.update(launch["EnvironmentVariables"])
+    else:
+        args = [str(home / "bin/meshctx"), "start"]
+        check((home / ".local/bin/meshctx").resolve() == home / "bin/meshctx", "Bad CLI link")
     with subprocess.Popen(args, cwd=data, env=env) as server:
         try:
             url = f"http://127.0.0.1:{port}/health"
@@ -66,6 +72,13 @@ def smoke(home):
                     continue
                 check(result.get("service") == "meshctx" and result.get("version") == VERSION,
                       "Wrong service or version")
+                docs = ("auth.js", "auth.css", "legal-i18n.js", "profile.html", "getting-started.html")
+                for name in docs:
+                    route = "getting-started" if name == "getting-started.html" else name
+                    with client.open(f"http://127.0.0.1:{port}/{route}", timeout=8) as page:
+                        check(page.status == 200 and page.read() == (ROOT / "docs" / name).read_bytes(),
+                              "Unexpected web resource: " + route)
+                print("PASS: 5 installed web resources matched the release")
                 print(f"PASS: native installer and /health v{VERSION} on {platform.machine()}")
                 return
             raise TimeoutError("Installed service failed to start")
@@ -79,6 +92,6 @@ def smoke(home):
 
 
 if __name__ == "__main__":
-    check(sys.platform == "darwin", "Run on a native macOS build runner")
-    with tempfile.TemporaryDirectory(prefix="mac install ") as tmp:
+    check(sys.platform in ("darwin", "linux"), "Run on a native Mac or Linux runner")
+    with tempfile.TemporaryDirectory(prefix="meshctx install ") as tmp:
         smoke(Path(tmp).resolve())

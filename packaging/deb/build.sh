@@ -20,6 +20,7 @@ mkdir -p "${DEB_ROOT}/DEBIAN"
 mkdir -p "${DEB_ROOT}/opt/meshctx"
 mkdir -p "${DEB_ROOT}/etc/systemd/system"
 mkdir -p "${DEB_ROOT}/usr/local/bin"
+install -D -m 0755 packaging/deb/setup-runtime "${DEB_ROOT}/usr/lib/meshctx/setup-runtime"
 
 # Copy source files
 cp -r src "${DEB_ROOT}/opt/meshctx/"
@@ -34,8 +35,9 @@ chmod -R a+rX,go-w "$DEB_ROOT"
 # Launcher script
 cat > "${DEB_ROOT}/usr/local/bin/meshctx" << 'EOF'
 #!/bin/bash
-cd /opt/meshctx
-exec python3 -m uvicorn src.main:app --host 0.0.0.0 --port 3001 "$@"
+set -eu
+exec /var/lib/meshctx-runtime/current/bin/python -m uvicorn src.main:app \
+    --app-dir /opt/meshctx --host 127.0.0.1 --port 3001 "$@"
 EOF
 chmod 755 "${DEB_ROOT}/usr/local/bin/meshctx"
 
@@ -48,7 +50,8 @@ After=network.target
 [Service]
 Type=simple
 User=meshctx
-WorkingDirectory=/opt/meshctx
+Environment=HOME=/var/lib/meshctx
+WorkingDirectory=/var/lib/meshctx
 ExecStart=/usr/local/bin/meshctx
 Restart=on-failure
 RestartSec=5
@@ -64,9 +67,9 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: all
-Depends: python3, python3-pip
+Depends: python3 (>= 3.10), python3-venv, ca-certificates
 Maintainer: MeshCtx <jason.liu@meshctx.com>
-Description: meshctx - self-evolving AI agent
+Description: meshctx public source edition
  13 brain regions, 100+ models, 28 providers.
 ENDCTL
 
@@ -77,9 +80,17 @@ chmod 755 "${DEB_ROOT}/DEBIAN/postinst"
 cat > "${DEB_ROOT}/DEBIAN/prerm" << 'EOF'
 #!/bin/bash
 systemctl stop meshctx 2>/dev/null || true
-systemctl disable meshctx 2>/dev/null || true
+if [ "$1" = remove ]; then systemctl disable meshctx 2>/dev/null || true; fi
 EOF
 chmod 755 "${DEB_ROOT}/DEBIAN/prerm"
+
+cat > "${DEB_ROOT}/DEBIAN/postrm" << 'EOF'
+#!/bin/bash
+if [ "$1" = purge ]; then
+    rm -rf -- /var/lib/meshctx-runtime
+fi
+EOF
+chmod 755 "${DEB_ROOT}/DEBIAN/postrm"
 
 # Build
 dpkg-deb --root-owner-group --build "${DEB_ROOT}" "meshctx_${VERSION}_all.deb"

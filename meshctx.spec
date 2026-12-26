@@ -46,6 +46,8 @@ a = Analysis(
         ('src/i18n_translations.json', 'src'),
         ('templates', 'templates'),
         ('static', 'static'),
+        *[(f'docs/{name}', 'docs') for name in
+          ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html')],
     ],
     hiddenimports=_core_mods + [
         # 🔧 修复: 关键! 显式声明src和src.core为包 (解决Windows "parent package" 错误)

@@ -1,3 +1,10 @@
+## [v3.137.28] - 2026-12-26
+
+- Verify the full Linux archive, embedded core and required web files before stopping a service. Unavailable or damaged downloads leave the old installation in place. Restore the prior CLI if activation fails.
+- Preserve existing passwords, ports and user data during upgrades. Require explicit selection of a local source archive for Linux source installs.
+- Package the five missing web files with desktop and CLI builds. Exercise the actual Linux and Mac services and check the contents of each URL.
+- Install Debian source dependencies in a dedicated Python environment. Fail clearly on dependency errors, switch interpreters only after import checks, and listen on the loopback interface by default.
+
 ## [v3.137.27] - 2026-12-26
 
 - Install the full macOS CLI for Apple Silicon or Intel. Verify the download and exercise the embedded core before stopping a running service.

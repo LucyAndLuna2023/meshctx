@@ -18,12 +18,12 @@ jobs:
     - uses: actions/checkout@v4
 
     - name: Install dpkg-dev
-      run: sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev python3-venv
 
     - name: Build .deb
       run: |
         echo "==> 护城河策略: .deb 为源码包, 绝不注入闭源 core (明文 .py 会泄露核心代码)"
-        echo "==> Linux 完整产品走 meshctx-portable.zip (PyInstaller 二进制封装, core 在字节码内)"
+        echo "==> Linux 完整产品走 meshctx-linux.tar.gz (PyInstaller 二进制封装, core 在字节码内)"
         bash packaging/deb/build.sh
 
     - uses: actions/setup-python@v5
@@ -38,8 +38,8 @@ jobs:
         root="$tmp/opt/meshctx"
         cp tools/check_installed_wheel.py "$tmp/"
         cd "$tmp"
-        python -m pip install -r "$root/requirements.txt"
-        PYTHONPATH="$root" python check_installed_wheel.py --deb-root "$root"
+        PATH=/usr/bin:/bin "$tmp/usr/lib/meshctx/setup-runtime" "$tmp/runtime" "$root/requirements.txt"
+        PYTHONPATH="$root" "$tmp/runtime/current/bin/python" check_installed_wheel.py --deb-root "$root"
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v4
@@ -130,6 +130,11 @@ jobs:
           --add-data "src/i18n_translations.json:src" \
           --add-data "templates:templates" \
           --add-data "static:static" \
+          --add-data "docs/auth.js:docs" \
+          --add-data "docs/auth.css:docs" \
+          --add-data "docs/legal-i18n.js:docs" \
+          --add-data "docs/getting-started.html:docs" \
+          --add-data "docs/profile.html:docs" \
           --collect-submodules src \
           --hidden-import src \
           --hidden-import src.core \
@@ -188,6 +193,9 @@ jobs:
         cp README.md meshctx-linux/ 2>/dev/null || true
         tar czf meshctx-linux.tar.gz meshctx-linux
         ls -lh meshctx-linux.tar.gz
+
+    - name: Install the Linux release and exercise its service and web routes
+      run: python tools/smoke_portable_install.py
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v4

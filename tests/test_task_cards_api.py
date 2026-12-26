@@ -32,17 +32,25 @@ async def isolated(tmp_dir, monkeypatch):
     from src.core.task_cards import TaskCardStore
     tc.TaskCardStore = lambda base_dir=None: TaskCardStore(base_dir=tmp_dir / "cards")
 
+    from threading import Event
+    finish = Event()
+    finish.set()
+
     async def fake_run(card):
         import asyncio as _a
+        while not finish.is_set():
+            await _a.sleep(0.01)
         await _a.sleep(0.05)
         return {"result": "fake done: " + card.prompt}
 
     w = tc.get_card_worker()
     w._store = tc.TaskCardStore(base_dir=tmp_dir / "cards")
+    w.test_finish = finish
     w.start(run_fn=fake_run)
     try:
         yield w
     finally:
+        finish.set()
         w.stop()
         w.join(timeout=3.0)
         tc._worker = None  # 不恢复旧实例, 下个 fixture 自建 (防残留)
@@ -122,20 +130,23 @@ class TestCreateList:
         rc = await client.post(f"/api/tasks/cards/{cid}/cancel")
         assert rc.status_code == 200
 
-    async def test_retry(self, client):
+    async def test_retry(self, client, isolated):
         """仅终止态卡可重试 (P3 002meshctx): 运行中→409; 完成后→200。"""
         import asyncio
+        isolated.test_finish.clear()
         r = await client.post("/api/tasks/cards", json={"prompt": "job"})
         cid = r.json()["card_id"]
         # 运行中 retry → 409
         rr = await client.post(f"/api/tasks/cards/{cid}/retry")
         assert rr.status_code == 409, rr.text
+        isolated.test_finish.set()
         # 等完成
         for _ in range(100):
             await asyncio.sleep(0.05)
             d = (await client.get(f"/api/tasks/cards/{cid}")).json()
             if d["status"] == "completed":
                 break
+        assert d["status"] == "completed"
         rr2 = await client.post(f"/api/tasks/cards/{cid}/retry")
         assert rr2.status_code == 200, rr2.text
         assert rr2.json()["retry_of"] == cid

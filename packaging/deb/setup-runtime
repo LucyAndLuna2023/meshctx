@@ -1,0 +1,26 @@
+#!/bin/bash
+# Build in a new directory. Switch interpreters only after all imports succeed.
+set -euo pipefail
+umask 022
+runtime=$1
+requirements=$2
+mkdir -p "$runtime"
+old=$(readlink "$runtime/current" || true)
+candidate=$(mktemp -d "$runtime/venv.XXXXXXXX")
+cleanup() {
+    rm -f -- "$candidate.link"
+    if [ "$(readlink "$runtime/current" || true)" != "$candidate" ]; then
+        rm -rf -- "$candidate"
+    fi
+}
+trap cleanup EXIT
+python3 -m venv "$candidate"
+"$candidate/bin/python" -m pip install --disable-pip-version-check --no-input -r "$requirements"
+"$candidate/bin/python" -m pip check
+"$candidate/bin/python" -I -c 'import fastapi, uvicorn, jinja2, yaml, httpx, numpy, openai'
+chmod 755 "$candidate"
+ln -s "$candidate" "$candidate.link"
+mv -Tf -- "$candidate.link" "$runtime/current"
+if [[ "$old" == "$runtime"/venv.???????? && "$old" != "$candidate" && "${old%/*}" == "$runtime" ]]; then
+    rm -rf -- "$old"
+fi

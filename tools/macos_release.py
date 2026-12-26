@@ -42,6 +42,10 @@ def check_app(app):
     for path in ('src/__init__.py', 'src/core/__init__.py'):
         check((contents / 'Resources' / path).read_bytes() == (ROOT / path).read_bytes(),
               'App version file mismatch: ' + path)
+    for name in ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html'):
+        resource = contents / 'Resources' / 'docs' / name
+        check(resource.is_file() and resource.read_bytes() == (ROOT / 'docs' / name).read_bytes(),
+              'Missing or mismatched app resource: ' + name)
     print(f'Verified macOS application {VERSION} at {app}')
 
 

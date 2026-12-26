@@ -67,6 +67,8 @@ a = Analysis(
         ('src/i18n_translations.json', 'src'),
         ('templates', 'templates'),
         ('static', 'static'),
+        *[(f'docs/{name}', 'docs') for name in
+          ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html')],
         ('plugins/registry.json', 'plugins'),
     ],
     hiddenimports=_core_mods + _src_mods + [
@@ -102,8 +104,8 @@ if sys.platform == 'darwin':
         bundle_identifier='com.meshctx.desktop',
         info_plist={
             'NSHighResolutionCapable': 'True',
-            'CFBundleShortVersionString': '3.137.27',
-            'CFBundleVersion': '3.137.27',
+            'CFBundleShortVersionString': '3.137.28',
+            'CFBundleVersion': '3.137.28',
             'CFBundleLocalizations': ['en', 'zh', 'ja', 'ko', 'fr', 'de',
                                       'es', 'it', 'ar', 'ru', 'he'],
         }, version='version_info.txt')
