@@ -106,14 +106,29 @@ ollama serve & ollama pull qwen3
 # meshctx-setup.exe — NSIS wizard, 7 languages, one-click install
 ```
 
-### Linux / WSL / macOS
+### Linux / WSL
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LucyAndLuna2023/meshctx/main/install.sh | bash
 meshctx setup    # Configure API keys
 meshctx start    # Start web service (http://localhost:3001)
 ```
 
-> macOS 专用脚本: `curl -fsSL .../install-mac.sh | bash`。
+### macOS
+
+```bash
+curl -fsSL https://meshctx.com/install-mac.sh | bash
+```
+
+The installer selects the Mac CLI package for Apple Silicon or Intel, verifies its SHA-256 and checks the bundled core in a temporary home before stopping the current service. Running this command inside a Git checkout still selects a packaged build.
+
+If the tagged release has no public package yet, a first install can use the published stable release. Check the version printed before installation. Existing installs never switch automatically. To request the published stable version explicitly, including when recovering from a partial source install, run the following command. This can install an earlier version.
+
+```bash
+curl -fsSL https://meshctx.com/install-mac.sh | bash -s -- --stable
+```
+
+Use `--exact` to require the installer’s tagged package. For a trusted offline CLI archive, set `MESHCTX_PORTABLE_FILE` and `MESHCTX_PORTABLE_SHA256` to its path and independently verified digest. Only developers with an authorized core checkout or matching core access should use `--local`, `--from-dir=PATH` or `--source`.
+
 > 安装脚本默认英文显示；Windows 安装器 (NSIS) 支持 10 语言: zh/en/ja/ko/fr/de/es/it/ar/he。中文用户可显式切回: `MESHCTX_LANG=zh ./install.sh`（macOS 同理 `MESHCTX_LANG=zh ./install-mac.sh`；Windows 同理 `set MESHCTX_LANG=zh && install.bat`）。
 
 > 组织治理环境变量 (v3.126.0, org×plan 配置化上限, 默认不设限):

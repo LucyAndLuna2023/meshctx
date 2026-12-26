@@ -2,7 +2,8 @@
 # ═══════════════════════════════════════════════════════
 # meshctx macOS 一键安装 v1.0
 # 使用: curl -fsSL https://raw.githubusercontent.com/LucyAndLuna2023/meshctx/main/install-mac.sh | bash
-# 或:   git clone ... && bash install-mac.sh
+# --exact requires the matching version. --stable explicitly requests the published release.
+# Use --local or --from-dir=PATH for an authorized full checkout, --source for tagged source.
 # ═══════════════════════════════════════════════════════
 set -e
 
@@ -720,131 +721,148 @@ fi
 MACOS_VER=$(sw_vers -productVersion 2>/dev/null || echo "unknown")
 echo -e "  ${GREEN}✓${NC} macOS ${MACOS_VER} ($(uname -m))"
 
-# ── [1/6] 停止旧版本 ─────────────────────────────────
-echo -e "${CYAN}[1/6]${NC} $(T step1_stop)"
-
-KILLED=0
-
-# v3.137.8 (002codex B1 同型清偿 / 004meshctx F1): 归属判据 = 进程 cwd 在本安装目录
-# ${INSTALL_DIR} 之下 (路径前缀匹配, 非 "meshctx" 子串) — broad pkill 废除。
-# 实证: foreign python3 -m src.cli (cwd 不在本产品目录) 曾被模式 pkill 误杀。
-_owned_check() {
-    local _cwd=""
-    [ -L "/proc/$1/cwd" ] && _cwd=$(readlink "/proc/$1/cwd" 2>/dev/null) || return 1
-    case "$_cwd" in
-        "${INSTALL_DIR}"|"${INSTALL_DIR}/"*) return 0 ;;
-    esac
-    # v3.137.8 (002codex B1-macOS): 全局同布局兜底废除 (不锚定本安装的同布局路径) —
-    # 锚定本安装前缀; v3.137.8 (002codex F2/P3 定案): macOS 无 /proc, 本函数在 mac 上
-    # 恒 return 1 (fail-safe 不杀) — 这是**设计而非缺陷**; mac 实际杀面 = 下方 lsof
-    # 身份门控路径 (-sTCP:LISTEN + /health 身份), Linux 侧才使用 /proc 归属
-    local _cmd=""
-    [ -r "/proc/$1/cmdline" ] && _cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
-    case "$_cmd" in
-        "${INSTALL_DIR}/meshctx/meshctx"*|"${INSTALL_DIR}/"*) return 0 ;;
-    esac
-    return 1
-}
-for _pat in "uvicorn.*src.main" "python.*meshctx" "meshctx/meshctx"; do
-    for _pid in $(pgrep -f "$_pat" 2>/dev/null); do
-        if _owned_check "$_pid"; then
-            kill -9 "$_pid" 2>/dev/null || true
-            KILLED=1
-        fi
-    done
-done
-
-# 停止 launchd 服务
-if launchctl list 2>/dev/null | grep -q "${LAUNCHD_LABEL}"; then
-    launchctl unload "${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist" 2>/dev/null || true
-    KILLED=1
-fi
-
-sleep 1
-
-# 释放端口 (macOS 用 lsof) — v3.137.8 (002codex B1-macOS): 归属门控 —
-# 端口上确认是 MeshCtx (/health service=="meshctx") 才杀监听 PID;
-# foreign 占用 → 不杀并给出处置 (非交互 fail-fast), 禁止盲杀 foreign 端口占用者
-_meshctx_on_port() {
-    command -v curl >/dev/null 2>&1 || return 1
-    local h
-    h=$(curl -sf -m 3 "http://127.0.0.1:${1}/health" 2>/dev/null) || return 1
-    echo "$h" | grep -q '"service": *"meshctx"' || return 1
-    return 0
-}
-if lsof -ti:${PORT} >/dev/null 2>&1; then
-    if _meshctx_on_port "$PORT"; then
-        # v3.137.8 (002codex F1/P2): -sTCP:LISTEN 只选 LISTEN owner —
-        # 裸 lsof -ti 可能选中 client 连接进程 (非监听者)
-        PORT_PID=$(lsof -ti:${PORT} -sTCP:LISTEN 2>/dev/null | head -1)
-        if [ -n "${PORT_PID}" ]; then
-            kill -9 "${PORT_PID}" 2>/dev/null || true
-            KILLED=1
-        fi
-    else
-        echo -e "  ${RED}🔴 端口 ${PORT} 被非 MeshCtx 服务占用 — 不停止 (禁杀 foreign)。${NC}"
-        echo -e "  ${YELLOW}处置: 停用占用服务, 或 MESHCTX_PORT=<空闲端口> 重跑安装。${NC}"
-        exit 1
-    fi
-fi
-
-if [ "${KILLED}" = "1" ]; then
-    echo -e "  ${GREEN}✓${NC} $(T stopped_ok_port)"
-else
-    echo -e "  ${GREEN}✓${NC} $(T no_stop)"
-fi
-
-# 源码/本地模式参数解析（须在 [2/6] 前完成：封装资产优先逻辑依赖 USE_LOCAL）
-SOURCE_DIR=""
+# Choose and verify the installation payload before touching a running installation.
+# Running curl | bash from a checkout must not silently opt in to source mode.
+echo -e "${CYAN}[1/6]${NC} Checking installation package"
 USE_LOCAL=0
-
-# 检查 --offline 或 --from-dir 参数
+SOURCE_DIR=""
+STABLE=0
+EXACT=0
 for arg in "$@"; do
     case "$arg" in
-        --offline|--local) USE_LOCAL=1 ;;
+        --offline|--local) SOURCE_DIR="$PWD"; USE_LOCAL=1 ;;
+        --from-dir=) echo "Missing directory" >&2; exit 2 ;;
         --from-dir=*) SOURCE_DIR="${arg#*=}"; USE_LOCAL=1 ;;
+        --source) USE_LOCAL=1 ;;
+        --stable) STABLE=1 ;;
+        --exact) EXACT=1 ;;
+        *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
 
-# 如果当前目录就是 meshctx 源码目录
-if [ -f "$(pwd)/install-mac.sh" ] && [ -f "$(pwd)/src/main.py" ]; then
-    SOURCE_DIR="$(pwd)"
-    USE_LOCAL=1
+fail_install() { echo "MeshCtx: $*" >&2; exit 1; }
+WORK=$(mktemp -d "$HOME/.meshctx-install.XXXXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+PORTABLE_OK=0
+PORTABLE_INSTALL=0
+CORE_SRC=""
+if [ "$USE_LOCAL" = 1 ]; then
+    [ "$STABLE" = 0 ] && [ "$EXACT" = 0 ] && [ -z "${MESHCTX_PORTABLE_FILE:-}${MESHCTX_PORTABLE_URL:-}" ] ||
+        fail_install "Choose either source mode or a packaged release."
+    if [ -n "$SOURCE_DIR" ]; then
+        SOURCE_DIR=$(cd "$SOURCE_DIR" && pwd -P) || fail_install "Invalid source directory."
+        [ -f "$SOURCE_DIR/src/main.py" ] || fail_install "Missing src/main.py in local checkout."
+        [ "$SOURCE_DIR" != "$(cd "$INSTALL_DIR" 2>/dev/null && pwd -P || true)" ] ||
+            fail_install "Use a separate source checkout."
+    fi
+    if [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/src/core/desktop_tool.py" ]; then
+        CORE_SRC="$SOURCE_DIR/src/core"
+    else
+        CORE_TOKEN="${MESHCTX_CORE_TOKEN:-}"
+        if [ -z "$CORE_TOKEN" ] && [ -f "$INSTALL_DIR/.env" ]; then
+            CORE_TOKEN=$(sed -n 's/^MESHCTX_CORE_TOKEN=//p' "$INSTALL_DIR/.env" | tr -d '"\r')
+        fi
+        [ -n "$CORE_TOKEN" ] || fail_install "Source mode needs authorized meshctx-core access. Run the installer without source options for a complete Mac release."
+        # Keep credentials out of process arguments, URLs and the cloned git config.
+        cat > "$WORK/askpass" <<'ASKPASS'
+#!/bin/sh
+printf '%s\n' "$MESHCTX_CORE_TOKEN"
+ASKPASS
+        chmod 700 "$WORK/askpass"
+        MESHCTX_CORE_TOKEN="$CORE_TOKEN" GIT_ASKPASS="$WORK/askpass" GIT_TERMINAL_PROMPT=0 \
+            HTTPS_PROXY="${MESHCTX_GIT_PROXY:-${HTTPS_PROXY:-${https_proxy:-}}}" \
+            git -c credential.helper= clone -q --depth 1 --branch "core/v$VERSION" \
+            https://x-access-token@github.com/LucyAndLuna2023/meshctx-core.git "$WORK/core" ||
+            fail_install "Cannot fetch the matching private core. No files installed."
+        unset CORE_TOKEN
+        CORE_SRC="$WORK/core/src/core"
+    fi
+    [ -f "$CORE_SRC/desktop_tool.py" ] && [ -f "$CORE_SRC/crypto.py" ] &&
+        ! grep -Eq '_MeshCtxStubProxy|meshctx-core required \(private repo\)' "$CORE_SRC/crypto.py" ||
+        fail_install "Source core is incomplete. No files installed."
+else
+    case "$(uname -m)" in
+        arm64) _ARCH_SUFFIX="" ;;
+        x86_64) _ARCH_SUFFIX="-intel" ;;
+        *) fail_install "Unsupported Mac architecture: $(uname -m)" ;;
+    esac
+    ASSET="meshctx-macos-cli${_ARCH_SUFFIX}.tar.gz"
+    PORTABLE_TARBALL="$WORK/$ASSET"
+    RELEASE_ROOT="https://github.com/$REPO/releases"
+    select_stable() {
+        local target tag
+        target=$(curl -fsSI --proto '=https' --connect-timeout 15 --max-time 45 --retry 1 \
+            -o /dev/null -w '%{redirect_url}' "$RELEASE_ROOT/latest") ||
+            fail_install "Cannot resolve the published GitHub release."
+        tag=${target#"$RELEASE_ROOT/tag/v"}
+        [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            fail_install "Unexpected GitHub release response."
+        VERSION="$tag"
+        echo "Installing published release v$VERSION ($ASSET)."
+    }
+    fetch_checksum() {
+        curl -fsSL --proto '=https' --connect-timeout 15 --max-time 60 --retry 1 \
+            -o "$WORK/sha256" -w '%{http_code}' "$PORTABLE_URL.sha256"
+    }
+    [ "$STABLE" = 0 ] || { [ -z "${MESHCTX_PORTABLE_SHA256:-}" ] && [ "$EXACT" = 0 ] && [ -z "${MESHCTX_PORTABLE_URL:-}${MESHCTX_PORTABLE_FILE:-}" ]; } ||
+        fail_install "Do not combine --stable with a pinned package."
+    EXPECTED="${MESHCTX_PORTABLE_SHA256:-}"
+    if [ -n "${MESHCTX_PORTABLE_FILE:-}" ]; then
+        [ -z "${MESHCTX_PORTABLE_URL:-}" ] || fail_install "Choose one package source."
+        [ -n "$EXPECTED" ] || fail_install "Set MESHCTX_PORTABLE_SHA256 for the local package."
+        cp "$MESHCTX_PORTABLE_FILE" "$PORTABLE_TARBALL" || fail_install "Cannot read local package."
+    else
+        if [ "$STABLE" = 1 ]; then select_stable; fi
+        PORTABLE_URL="${MESHCTX_PORTABLE_URL:-$RELEASE_ROOT/download/v$VERSION/$ASSET}"
+        if [ -z "$EXPECTED" ]; then
+            if ! status=$(fetch_checksum); then
+                # Only a fresh, unpinned install can select a different published version.
+                if [ "$status" = 404 ] && [ "$EXACT" = 0 ] && [ "$STABLE" = 0 ] &&
+                   [ -z "${MESHCTX_PORTABLE_URL:-}" ] && [ ! -e "$INSTALL_DIR" ]; then
+                    echo "No public Mac package for v$VERSION. Looking up the published stable version."
+                    select_stable
+                    PORTABLE_URL="$RELEASE_ROOT/download/v$VERSION/$ASSET"
+                    fetch_checksum >/dev/null || fail_install "No verified Mac package for v$VERSION."
+                else
+                    fail_install "Mac package checksum unavailable for v$VERSION (HTTP $status). Existing installation unchanged. Check $RELEASE_ROOT/latest or explicitly select --stable."
+                fi
+            fi
+            EXPECTED=$(awk 'NR==1 {print $1}' "$WORK/sha256")
+        fi
+        echo "Downloading v$VERSION ($ASSET) with the embedded core."
+        if ! curl -fsSL --proto '=https' --connect-timeout 30 --max-time 900 --retry 2 \
+            -o "$PORTABLE_TARBALL" "$PORTABLE_URL"; then
+            [ -z "${MESHCTX_PORTABLE_URL:-}" ] || fail_install "Custom package download failed."
+            mirror_ok=0
+            for _m in $GIT_MIRRORS; do
+                curl -fsSL --proto '=https' --connect-timeout 30 --max-time 900 --retry 1 \
+                    -o "$PORTABLE_TARBALL" "$_m$PORTABLE_URL" && { mirror_ok=1; break; }
+            done
+            [ "$mirror_ok" = 1 ] || fail_install "Complete Mac package unavailable. Existing installation unchanged."
+        fi
+    fi
+    [[ "$EXPECTED" =~ ^[0-9a-fA-F]{64}$ ]] || fail_install "Invalid SHA-256 for $ASSET."
+    printf '%s  %s\n' "$EXPECTED" "$ASSET" | (cd "$WORK" && shasum -a 256 -c -) ||
+        fail_install "Mac package checksum mismatch. No files installed."
+    mkdir "$WORK/unpack" "$WORK/probe"
+    tar xzf "$PORTABLE_TARBALL" -C "$WORK/unpack" || fail_install "Cannot extract Mac package."
+    NEW_BIN="$WORK/unpack/meshctx/meshctx"
+    [ -x "$NEW_BIN" ] && [ -f "$NEW_BIN" ] && [ ! -L "$NEW_BIN" ] && [ ! -L "$WORK/unpack/meshctx" ] ||
+        fail_install "Missing Mac CLI executable."
+    # The release pipeline checks a disposable model entry, not just the warning text.
+    if ! _PROBE=$(cd "$WORK/probe" && unset MESHCTX_HOME MESHCTX_CONFIG MESHCTX_PROFILE MESHCTX_DIR MESHCTX_DATA_DIR MESHCTX_QUIET && \
+        HOME="$WORK/probe" PYTHONWARNINGS=default "$NEW_BIN" model add deepseek:chat --key sk-gate-verify 2>&1); then
+        fail_install "The downloaded Mac CLI failed its startup probe. Existing installation unchanged."
+    fi
+    if printf '%s\n' "$_PROBE" | grep -qi 'STUB mode' ||
+        ! grep -q 'enc:' "$WORK/probe/.meshctx/config.yaml" 2>/dev/null; then
+        fail_install "The packaged Mac CLI lacks its closed-source core. Existing installation unchanged."
+    fi
+    PORTABLE_OK=1
 fi
 
 # ── [2/6] 环境检查 ───────────────────────────────────
 echo -e "${CYAN}[2/6]${NC} $(T step2_check)"
-
-# 0) 完整版封装资产优先（护城河 2026-08-23: 终端用户默认安装含闭源核心的完整产品,
-#    核心在 PyInstaller 字节码内; 无 Python 的 Mac 也无需安装 Python）
-PORTABLE_OK=0
-PORTABLE_INSTALL=0
-if [ "${USE_LOCAL}" != "1" ]; then
-    _ARCH_SUFFIX=""
-    case "$(uname -m)" in
-        x86_64) _ARCH_SUFFIX="-intel" ;;
-    esac
-    PORTABLE_URL="${MESHCTX_PORTABLE_URL:-https://github.com/${REPO}/releases/download/v${VERSION}/meshctx-macos-cli${_ARCH_SUFFIX}.tar.gz}"
-    PORTABLE_TARBALL="/tmp/meshctx-macos-cli-$$.tar.gz"
-        echo -e "  ${YELLOW}→${NC} Downloading full portable build (closed-source core included, ~200MB, please be patient; no progress bar is expected)..."
-    if curl -fsSL --connect-timeout 30 --max-time 900 --retry 2 -o "${PORTABLE_TARBALL}" "${PORTABLE_URL}" 2>/dev/null \
-        && tar tzf "${PORTABLE_TARBALL}" >/dev/null 2>&1; then
-        PORTABLE_OK=1
-        echo -e "  ${GREEN}✓${NC} $(T download_ok) full portable build (closed-source core included)"
-    else
-        for _m in ${GIT_MIRRORS}; do
-            if curl -fsSL --connect-timeout 30 --max-time 900 --retry 1 -o "${PORTABLE_TARBALL}" "${_m}${PORTABLE_URL}" 2>/dev/null \
-                && tar tzf "${PORTABLE_TARBALL}" >/dev/null 2>&1; then
-                PORTABLE_OK=1
-                echo -e "  ${GREEN}✓${NC} Full portable build downloaded from mirror successfully"
-                break
-            fi
-        done
-    fi
-    if [ "${PORTABLE_OK}" = "1" ]; then
-        echo -e "  ${GREEN}✓${NC} Will install full portable build (closed-source core included, no Python 3.10+ needed)"
-    fi
-fi
 
 # Python 检查（自动搜索所有已知路径，找不到则自动安装）
 PYTHON_BIN=""
@@ -1024,77 +1042,87 @@ if [ "${PORTABLE_OK}" = "1" ]; then
     echo -e "  ${GREEN}✓${NC} Using full portable build (closed-source core included, no Python environment needed)"
 elif [ "${USE_LOCAL}" = "1" ] && [ -n "${SOURCE_DIR}" ]; then
     echo -e "  ${GREEN}✓${NC} $(T using_local)"
-elif [ "${USE_LOCAL}" = "1" ]; then
-    echo -e "  ${YELLOW}→${NC} $(T git_cloning)"
-    TMPDIR=$(mktemp -d)
-    if git clone --depth 1 "https://github.com/${REPO}.git" "${TMPDIR}/meshctx" 2>/dev/null; then
-        SOURCE_DIR="${TMPDIR}/meshctx"
-        echo -e "  ${GREEN}✓${NC} $(T git_clone_ok)"
+else
+    # Only explicit --source reaches this path, after the matching core was checked.
+    TMPDIR="$WORK"
+    TARBALL="$WORK/meshctx-src.tar.gz"
+    curl -fsSL --proto '=https' --connect-timeout 30 --max-time 300 --retry 2 -o "$TARBALL" "$SRC_URL" ||
+        fail_install "Could not download matching source v$VERSION."
+    tar tzf "$TARBALL" >/dev/null || fail_install "Invalid source package."
+fi
+
+# ── 停止旧版本 ─────────────────────────────────
+echo -e "${CYAN}→${NC} $(T step1_stop)"
+
+KILLED=0
+
+# v3.137.8 (002codex B1 同型清偿 / 004meshctx F1): 归属判据 = 进程 cwd 在本安装目录
+# ${INSTALL_DIR} 之下 (路径前缀匹配, 非 "meshctx" 子串) — broad pkill 废除。
+# 实证: foreign python3 -m src.cli (cwd 不在本产品目录) 曾被模式 pkill 误杀。
+_owned_check() {
+    local _cwd=""
+    [ -L "/proc/$1/cwd" ] && _cwd=$(readlink "/proc/$1/cwd" 2>/dev/null) || return 1
+    case "$_cwd" in
+        "${INSTALL_DIR}"|"${INSTALL_DIR}/"*) return 0 ;;
+    esac
+    # v3.137.8 (002codex B1-macOS): 全局同布局兜底废除 (不锚定本安装的同布局路径) —
+    # 锚定本安装前缀; v3.137.8 (002codex F2/P3 定案): macOS 无 /proc, 本函数在 mac 上
+    # 恒 return 1 (fail-safe 不杀) — 这是**设计而非缺陷**; mac 实际杀面 = 下方 lsof
+    # 身份门控路径 (-sTCP:LISTEN + /health 身份), Linux 侧才使用 /proc 归属
+    local _cmd=""
+    [ -r "/proc/$1/cmdline" ] && _cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+    case "$_cmd" in
+        "${INSTALL_DIR}/meshctx/meshctx"*|"${INSTALL_DIR}/"*) return 0 ;;
+    esac
+    return 1
+}
+for _pat in "uvicorn.*src.main" "python.*meshctx" "meshctx/meshctx"; do
+    for _pid in $(pgrep -f "$_pat" 2>/dev/null); do
+        if _owned_check "$_pid"; then
+            kill -9 "$_pid" 2>/dev/null || true
+            KILLED=1
+        fi
+    done
+done
+
+# 停止 launchd 服务
+if launchctl list 2>/dev/null | grep -q "${LAUNCHD_LABEL}"; then
+    launchctl unload "${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist" 2>/dev/null || true
+    KILLED=1
+fi
+
+sleep 1
+
+# 释放端口 (macOS 用 lsof) — v3.137.8 (002codex B1-macOS): 归属门控 —
+# 端口上确认是 MeshCtx (/health service=="meshctx") 才杀监听 PID;
+# foreign 占用 → 不杀并给出处置 (非交互 fail-fast), 禁止盲杀 foreign 端口占用者
+_meshctx_on_port() {
+    command -v curl >/dev/null 2>&1 || return 1
+    local h
+    h=$(curl -sf -m 3 "http://127.0.0.1:${1}/health" 2>/dev/null) || return 1
+    echo "$h" | grep -q '"service": *"meshctx"' || return 1
+    return 0
+}
+if lsof -ti:${PORT} >/dev/null 2>&1; then
+    if _meshctx_on_port "$PORT"; then
+        # v3.137.8 (002codex F1/P2): -sTCP:LISTEN 只选 LISTEN owner —
+        # 裸 lsof -ti 可能选中 client 连接进程 (非监听者)
+        PORT_PID=$(lsof -ti:${PORT} -sTCP:LISTEN 2>/dev/null | head -1)
+        if [ -n "${PORT_PID}" ]; then
+            kill -9 "${PORT_PID}" 2>/dev/null || true
+            KILLED=1
+        fi
     else
-        echo -e "${RED}✗ $(T git_clone_fail)${NC}"
-        echo "  $(T check_network_git)"
+        echo -e "  ${RED}🔴 端口 ${PORT} 被非 MeshCtx 服务占用 — 不停止 (禁杀 foreign)。${NC}"
+        echo -e "  ${YELLOW}处置: 停用占用服务, 或 MESHCTX_PORT=<空闲端口> 重跑安装。${NC}"
         exit 1
     fi
+fi
+
+if [ "${KILLED}" = "1" ]; then
+    echo -e "  ${GREEN}✓${NC} $(T stopped_ok_port)"
 else
-    # 封装资产已在 [2/6] 尝试下载；失败才走源码 tarball
-    if [ "${PORTABLE_OK}" != "1" ]; then
-    rm -f "${PORTABLE_TARBALL:-}"
-    # 尝试下载 release tarball
-    TMPDIR=$(mktemp -d)
-    TARBALL="${TMPDIR}/meshctx-src.tar.gz"
-    trap "rm -rf ${TMPDIR}" EXIT
-
-    DOWNLOAD_OK=0
-    if curl -fsSL --connect-timeout 30 --max-time 300 --retry 2 -o "${TARBALL}" "${SRC_URL}" 2>/dev/null; then
-        DOWNLOAD_OK=1
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q --timeout=60 --tries=2 -O "${TARBALL}" "${SRC_URL}" && DOWNLOAD_OK=1
-    fi
-
-    # 直连失败 → 依次尝试加速镜像（ghfast.top / gh-proxy.com / ghproxy.net）
-    if [ "${DOWNLOAD_OK}" != "1" ]; then
-        for _m in ${GIT_MIRRORS}; do
-                echo -e "  ${YELLOW}→${NC} Direct GitHub access failed, trying mirror ${_m} ..."
-            if curl -fsSL --connect-timeout 30 --max-time 300 --retry 1 -o "${TARBALL}" "${_m}${SRC_URL}" 2>/dev/null; then
-                # 校验 tarball 完整性（部分镜像会截断传输）
-                if tar tzf "${TARBALL}" >/dev/null 2>&1; then
-                    DOWNLOAD_OK=1
-                    echo -e "  ${GREEN}✓${NC} Mirror download succeeded"
-                    break
-                else
-                    echo -e "  ${YELLOW}→${NC} Mirror file incomplete, trying next ..."
-                fi
-            fi
-        done
-    fi
-
-    if [ "${DOWNLOAD_OK}" != "1" ]; then
-        # Fallback: git clone（先直连，再镜像）
-        echo -e "  ${YELLOW}→${NC} $(T release_fail_try_git)"
-        if git clone --depth 1 "https://github.com/${REPO}.git" "${TMPDIR}/meshctx" 2>/dev/null; then
-            SOURCE_DIR="${TMPDIR}/meshctx"
-            echo -e "  ${GREEN}✓${NC} $(T git_clone_ok)"
-        else
-            for _m in ${GIT_MIRRORS}; do
-                echo -e "  ${YELLOW}→${NC} Direct clone failed, trying mirror ${_m} ..."
-                if git clone --depth 1 "${_m}https://github.com/${REPO}.git" "${TMPDIR}/meshctx" 2>/dev/null; then
-                    SOURCE_DIR="${TMPDIR}/meshctx"
-                    echo -e "  ${GREEN}✓${NC} $(T git_clone_ok)"
-                    break
-                fi
-            done
-        fi
-        if [ -z "${SOURCE_DIR}" ]; then
-            echo -e "${RED}✗ $(T download_fail_short)${NC}"
-            echo ""
-            echo -e "  ${YELLOW}$(T manual_install)${NC}"
-            echo "    git clone https://ghfast.top/https://github.com/${REPO}.git ~/.meshctx"
-            echo "    cd ~/.meshctx && bash install-mac.sh"
-            echo ""
-            exit 1
-        fi
-    fi
-    fi
+    echo -e "  ${GREEN}✓${NC} $(T no_stop)"
 fi
 
 # ── [4/6] 安装 ──────────────────────────────────────
@@ -1102,7 +1130,7 @@ echo -e "${CYAN}[4/6]${NC} $(T step4_install)"
 
 # 备份用户配置
 CONFIG_BACKUP=""
-if [ -d "${INSTALL_DIR}" ]; then
+if [ "$PORTABLE_OK" != 1 ] && [ -d "${INSTALL_DIR}" ]; then
     CONFIG_BACKUP=$(mktemp -d)
     for f in config.yaml .env provider_config.json; do
         if [ -f "${INSTALL_DIR}/${f}" ]; then
@@ -1126,31 +1154,20 @@ mkdir -p "${INSTALL_DIR}"
 
 
 if [ "${PORTABLE_OK}" = "1" ]; then
+    # The probe already passed. Replace only the CLI tree, keeping user data outside it.
+    if [ -e "$INSTALL_DIR/meshctx" ] || [ -L "$INSTALL_DIR/meshctx" ]; then
+        mv "$INSTALL_DIR/meshctx" "$WORK/previous" || fail_install "Cannot save existing CLI."
+    fi
+    if ! mv "$WORK/unpack/meshctx" "$INSTALL_DIR/meshctx"; then
+        if [ -e "$WORK/previous" ] || [ -L "$WORK/previous" ]; then
+            mv "$WORK/previous" "$INSTALL_DIR/meshctx" || {
+                trap - EXIT
+                fail_install "Restore previous CLI from $WORK/previous."
+            }
+        fi
+        fail_install "Cannot install the verified Mac CLI."
+    fi
     PORTABLE_INSTALL=1
-    tar xzf "${PORTABLE_TARBALL}" -C "${INSTALL_DIR}" 2>/dev/null || {
-        echo -e "${RED}✗ Failed to extract portable build${NC}"; exit 1
-    }
-    rm -f "${PORTABLE_TARBALL}"
-    if [ ! -x "${INSTALL_DIR}/meshctx/meshctx" ]; then
-        echo -e "${RED}✗ Portable build missing meshctx executable${NC}"
-        echo "  ${PORTABLE_URL}"
-        exit 1
-    fi
-    # 护城河校验: 封装资产必须含闭源核心（缺核心 = stub, 不得安装为"完整版"）
-    VHOME=$(mktemp -d)
-    if ! _PROBE=$(HOME="$VHOME" "${INSTALL_DIR}/meshctx/meshctx" model add deepseek:v4-flash --key sk-gate-verify 2>&1); then
-        echo -e "${RED}✗ Portable build probe failed (binary cannot run / missing libraries?)${NC}"
-        echo "$_PROBE" | tail -5
-        rm -rf "$VHOME"
-        exit 1
-    fi
-    rm -rf "$VHOME"
-    if echo "$_PROBE" | grep -q "STUB mode"; then
-        echo -e "${RED}✗ Portable build missing closed-source core (stub) — full product must include the core, use a new release asset with the core${NC}"
-        echo "$_PROBE" | tail -5
-        exit 1
-    fi
-    echo -e "  ${GREEN}✓${NC} Portable build includes closed-source core (full build)"
 elif [ -n "${SOURCE_DIR}" ]; then
     # Copy from source directory
     cp -R "${SOURCE_DIR}"/* "${INSTALL_DIR}/" 2>/dev/null
@@ -1276,38 +1293,11 @@ if [ -n "${CONFIG_BACKUP}" ] && [ -d "${CONFIG_BACKUP}" ]; then
     [ "${RESTORED}" = "0" ] || echo -e "  ${GREEN}✓${NC} User config restored (password reset)"
 fi
 
-# ── [4/6] 闭源核心组件 (meshctx-core · 一体产品) ─────
-# 开源 + 闭源是一个整体产品：封装版核心已内嵌（PyInstaller 字节码）；
-# 源码模式必须提供 MESHCTX_CORE_TOKEN 拉取真实核心，禁止发布/安装 stub。
-if [ "${PORTABLE_INSTALL}" = "1" ]; then
-    echo -e "  ${GREEN}✓${NC} Full portable build already includes closed-source core, no extra install needed"
-else
-CORE_TOKEN="${MESHCTX_CORE_TOKEN:-}"
-if [ -z "$CORE_TOKEN" ] && [ -f "${INSTALL_DIR}/.env" ]; then
-    CORE_TOKEN=$(sed -n 's/^MESHCTX_CORE_TOKEN=//p' "${INSTALL_DIR}/.env" 2>/dev/null | tr -d '"\r')
-fi
-if [ -n "$CORE_TOKEN" ] && command -v git >/dev/null 2>&1; then
-    echo -e "  ${CYAN}→${NC} Installing closed-source core meshctx-core ..."
-    CORE_TMP=$(mktemp -d)
-    CORE_CLONE_OK=0
-    git clone --depth 1 "https://${CORE_TOKEN}@github.com/LucyAndLuna2023/meshctx-core.git" "${CORE_TMP}/core" >/dev/null 2>&1 && CORE_CLONE_OK=1
-    if [ "$CORE_CLONE_OK" != "1" ] && [ -n "${MESHCTX_GIT_PROXY:-}" ]; then
-        git -c http.proxy="$MESHCTX_GIT_PROXY" -c https.proxy="$MESHCTX_GIT_PROXY" clone --depth 1 "https://${CORE_TOKEN}@github.com/LucyAndLuna2023/meshctx-core.git" "${CORE_TMP}/core" >/dev/null 2>&1 && CORE_CLONE_OK=1
-    fi
-    if [ "$CORE_CLONE_OK" = "1" ]; then
-        # 真实核心算法模块递归落地到 src/core（保留子目录结构；跳过顶层 __init__.py 保留开源 stub 路由，
-        # 闭源业务模块覆盖同名 stub + 补入闭源独有模块，检测逻辑按 desktop_tool.py 落地判定完整版）
-        (cd "${CORE_TMP}/core/src/core" && find . -name '*.py' ! -path './__init__.py' | tar -cf - -T -) | (cd "${INSTALL_DIR}/src/core" && tar -xf -)
-        echo -e "  ${GREEN}✓${NC} Closed-source core installed as one product (full build)"
-    else
-        echo -e "${YELLOW}⚠ Closed-source core fetch failed (token/network) — continuing with open-source build (full engine, Open Core). Re-run with MESHCTX_CORE_TOKEN to add the core later${NC}"
-    fi
-    rm -rf "${CORE_TMP}"
-fi
-if [ -z "$CORE_TOKEN" ] || ! command -v git >/dev/null 2>&1; then
-    echo -e "  ${CYAN}→${NC} No MESHCTX_CORE_TOKEN — installing open-source build (full engine, Open Core)."
-    echo "    Closed-source core (meshctx-core) is an optional enhancement layer; set MESHCTX_CORE_TOKEN and re-run to add it later."
-fi
+# Source builds use the same selective overlay as the release pipeline.
+if [ "$PORTABLE_INSTALL" != 1 ]; then
+    (cd "$INSTALL_DIR" && bash scripts/overlay_core.sh "$CORE_SRC") ||
+        fail_install "Core overlay failed. The source installation will not be started."
+    [ -f "$INSTALL_DIR/src/core/desktop_tool.py" ] || fail_install "Missing desktop_tool.py."
 fi
 
 cd "${INSTALL_DIR}"
@@ -1576,8 +1566,8 @@ if [ "${PORTABLE_INSTALL}" = "1" ]; then
 elif [ -f "${INSTALL_DIR}/src/core/desktop_tool.py" ]; then
     echo -e "  ${GREEN}✓${NC} Closed-source core components in place (full build)"
 else
-    echo -e "  ${RED}✗ Closed-source core components not detected (currently stub) — full product must include the closed-source core${NC}"
-    echo "    Re-run this script to install the full portable asset, or set MESHCTX_CORE_TOKEN and retry"
+    echo -e "  ${RED}✗ Incomplete source install — missing the private desktop_tool module${NC}"
+    echo "    Check the source installation or select a published full release."
     exit 1
 fi
 
