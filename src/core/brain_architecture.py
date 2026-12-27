@@ -140,7 +140,7 @@ class BrainLoop:
                 emotional_context=emotion['valence'])
             anomaly = bool(report.is_anomalous)
             self.iit.update_state(np.array([threat.arousal, confidence, conflict,
-                                            priority, float(gate.passed)]))
+                                            priority, float(gate.passed)]) >= .5)
             phi = self._phi = float(self.iit.compute_phi(max_mech_size=1).phi_max)
             self.emotion.tag_experience(observation)
             self.hippocampus.encode(observation, emotional_valence=emotion['valence'],

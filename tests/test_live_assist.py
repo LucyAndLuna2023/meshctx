@@ -90,3 +90,20 @@ def test_explicit_multimodal_request_no_tools(local,monkeypatch):
         assert local.post(BASE+"suggest",json=body).status_code == 502
     for field,value in (("jpeg","not a jpeg"),("model","unknown"),("lang","xx")):
         assert local.post(BASE+"suggest",json={**body,field:value}).status_code == 400
+
+
+def test_speech_grant_requires_config_and_same_origin(local,monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    local.app.include_router(assist.speech_router)
+    monkeypatch.setattr(assist, "_offline_languages",lambda:[])
+    assert local.post(BASE+"voice",json={"lang":"zh"}).status_code == 503
+    monkeypatch.setattr(assist, "_offline_languages",lambda:["zh"])
+    assert local.post(BASE+"voice",json={"lang":"zh"}).status_code == 200
+    with pytest.raises(WebSocketDisconnect):
+        with local.websocket_connect("ws://127.0.0.1/api/assist/voice/stream",
+                                     headers={"origin":"https://example.invalid"}):
+            pytest.fail("foreign origin accepted")
+    with local.websocket_connect("ws://127.0.0.1/api/assist/voice/stream") as socket:
+        socket.send_text("no grant")
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()

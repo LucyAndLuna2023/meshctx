@@ -280,3 +280,23 @@ def test_template_dual_source_langselect_parity():
 
     fo, eo = opts(file_html), opts(embedded)
     assert fo == eo, f"语言下拉双源漂移: file={fo} vs embedded={eo}"
+
+
+def test_transient_replace_retries_commit_only(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setenv("MESHCTX_HOME", str(tmp_path))
+    tc.create_card("transient",criteria=["check"],tid="retry")
+    tc.set_status("retry","in_progress")
+    replace = os.replace
+    calls = []
+    def transient(src, dst):
+        calls.append(src)
+        if len(calls) < 3:
+            exc = PermissionError("transient")
+            exc.winerror = 5
+            raise exc
+        return replace(src,dst)
+    monkeypatch.setattr(os, "replace", transient)
+    tc.add_round("retry","audit","info",[{"sev":"P4","note":"check","evidence":"ok"}])
+    assert len(calls)==3 and len(set(calls))==1
+    assert len(tc.get_card("retry")["rounds"])==1

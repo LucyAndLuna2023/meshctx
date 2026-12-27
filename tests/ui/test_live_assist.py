@@ -139,3 +139,40 @@ def test_window_and_speech_interrupt(page, server_url):
     page.keyboard.press("Escape")
     assert page.evaluate("rec.stopped && fakeStream.getVideoTracks()[0].readyState==='ended'")
     expect(page.locator("#feed")).to_be_hidden()
+
+
+def test_offline_audio_worklet_pauses_before_words(page, server_url):
+    """Real AudioWorklet, virtual audio source and local transport double."""
+    page.route("**/api/assist/capabilities", lambda r:r.fulfill(json={"models":[],"offline":["en"]}))
+    page.route("**/api/assist/voice",lambda r:r.fulfill(json={"grant":"test"}))
+    page.add_init_script("""
+      window.WebSocket=class {
+        readyState=1; bufferedAmount=0;
+        constructor(){ setTimeout(()=>this.onopen(),1); }
+        send(data){
+          if(typeof data==='string') this.onmessage({data:'{"ready":true}'});
+          else if (data.byteLength===2560) window.pcmReceived=true;
+        }
+        close(){window.socketClosed=true;}
+      };
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+        window.sourceContext=new AudioContext({sampleRate:16000});
+        const dest=sourceContext.createMediaStreamDestination();
+        await sourceContext.resume();
+        window.tone=sourceContext.createOscillator();
+        tone.connect(dest);
+        window.testInput=dest.stream;
+        return testInput;
+      }});
+    """)
+    open_assist(page, server_url)
+    page.fill("#draft","Waiting for voice")
+    page.click("#voice")
+    page.wait_for_function("window.pcmReceived === true")
+    page.click("#preview")
+    expect(page.locator("#apply")).to_be_enabled(timeout=20000)
+    page.evaluate("tone.start()")
+    expect(page.locator("#apply")).to_be_disabled()
+    page.click("#stop")
+    assert page.evaluate("socketClosed && testInput.getAudioTracks()[0].readyState==='ended'")
+    expect(page.locator("#note")).to_have_value("")

@@ -362,7 +362,12 @@ if defined MESHCTX_CORE_TOKEN (
             )
         )
         if defined CORE_CLONE_OK (
-            for /r "!CORE_TMP!\core\src\core" %%f in (*.py) do if /i not "%%~nxf"=="__init__.py" copy /y "%%f" "%INSTALL_DIR%\src\core\" >nul 2>nul
+            python scripts\overlay_core.py "!CORE_TMP!\core\src\core"
+            if errorlevel 1 (
+                echo   [ERROR] %_T_CORE_FAIL%
+                if exist "!CORE_TMP!" rmdir /s /q "!CORE_TMP!" 2>nul
+                exit /b 1
+            )
             echo   [OK] %_T_CORE_OK%
         ) else (
             echo   [WARN] %_T_CORE_FAIL%

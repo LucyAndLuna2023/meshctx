@@ -262,25 +262,19 @@ class IITPhiComputer:
         EI = 1/N ∑_i D_KL[ P(Y|X=x_i) || P(Y) ]
         where P(Y) is the marginal over all X.
         """
-        mech = mechanism if mechanism else list(part)
-        n_states = self.system.n_states
-
-        # Marginal future distribution P(Y|X=uniform) = mean of all conditional
-        marginal_future = np.zeros(2 ** len(part))
-        for x_idx in range(n_states):
-            cond_dist = self.system.marginalize(x_idx, list(part))
-            marginal_future += cond_dist / n_states
-
-        # EI = mean KL divergence
-        ei = 0.0
-        eps = 1e-12
-        for x_idx in range(n_states):
-            cond_dist = self.system.marginalize(x_idx, list(part))
-            p = np.clip(cond_dist, eps, 1.0)
-            q = np.clip(marginal_future, eps, 1.0)
-            ei += np.sum(p * np.log(p / q))
-
-        return ei / n_states
+        # Each column encodes one binary future state, most significant bit first.
+        # Project every input row in a single pass, preserving the requested bit order.
+        n, rows = self.system.n, self.system.n_states
+        keep = tuple(part)
+        if len(set(keep)) != len(keep) or any(i < 0 or i >= n for i in keep):
+            raise ValueError("invalid element partition")
+        rest = tuple(i for i in range(n) if i not in keep)
+        axes = (0,) + tuple(i + 1 for i in keep + rest)
+        matrix = np.asarray(self.system.tpm, dtype=float).reshape((rows,) + (2,) * n)
+        conditional = matrix.transpose(axes).reshape(rows, 2 ** len(keep), -1).sum(axis=2)
+        marginal = np.clip(conditional.mean(axis=0), 1e-12, 1.)
+        p = np.clip(conditional, 1e-12, 1.)
+        return float(np.sum(p * np.log(p / marginal), axis=1).mean())
 
     def compute_phi(self, mechanism: List[int], purview: Tuple[int, ...]) -> float:
         """

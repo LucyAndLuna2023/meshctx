@@ -16,9 +16,12 @@ import json
 import os
 import re
 import time
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_WRITERS = tuple(threading.Lock() for _ in range(32))
 
 _STATUS_FLOW = {
     "new":         {"in_progress", "closed"},
@@ -95,11 +98,8 @@ def _save(card: Dict[str, Any]) -> None:
     v3.135.2: 原子写 (审计发现 C) — tmp+os.replace; 锁在 _locked_update 层 (此前 _save
     自带 flock 与外层锁重入死锁, 同进程不同 fd 互阻塞)。
     """
-    import os as _os
-    target = _tasks_dir() / f"{card['id']}.json"
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(card, ensure_ascii=False, indent=1), encoding="utf-8")
-    _os.replace(tmp, target)
+    from .local_store import write_json
+    write_json(_tasks_dir() / f"{card['id']}.json", card)
 
 
 def _locked_update(tid: str, mutator) -> Dict[str, Any]:
@@ -108,7 +108,7 @@ def _locked_update(tid: str, mutator) -> Dict[str, Any]:
     if not _valid_id(tid):
         raise ValueError(f"非法任务 id: {tid}")
     # write_lock appends ".lock", preserving the original POSIX lock name.
-    with write_lock(_tasks_dir() / f".{tid}"):
+    with _WRITERS[hash(tid) % len(_WRITERS)], write_lock(_tasks_dir() / f".{tid}"):
         card = get_card(tid)
         mutator(card)
         _save(card)

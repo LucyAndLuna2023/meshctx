@@ -1128,6 +1128,8 @@ from .core.watchdog import WatchdogDaemon, get_daemon, HEARTBEAT_FILE
 app.include_router(web_ui_router)
 from src.live_assist import router as live_assist_router
 app.include_router(live_assist_router)
+from src.live_assist import speech_router
+app.include_router(speech_router)
 
 # ─── Crews / 智能体库 / Tuning Web UI（对标 hermes-studio / penguin-harness）──
 from .web_crews import router as web_crews_router

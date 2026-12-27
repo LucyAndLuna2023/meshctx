@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
 
 from .i18n import LANGUAGE_CODES
@@ -166,7 +166,7 @@ def _models():
 
 @router.get("/capabilities")
 def capabilities():
-    return {"models": _models(), "ttl": TTL}
+    return {"models": _models(), "ttl": TTL, "offline": _offline_languages()}
 
 
 def _suggest(body):
@@ -215,3 +215,71 @@ async def suggest(body: Analysis):
         raise
     except Exception:
         raise HTTPException(502, "no usable suggestion") from None
+
+
+def _offline_languages():
+    from importlib.util import find_spec
+    if not find_spec("src.core.assist_speech"):
+        return []
+    from .core.assist_speech import model_path
+    return [lang for lang in LANGUAGE_CODES if model_path(lang)]
+
+
+class SpeechRequest(Strict):
+    lang: str = Field(min_length=2, max_length=2)
+
+
+_grants = {}
+
+
+@router.post("/voice")
+def grant_speech(body: SpeechRequest):
+    if body.lang not in _offline_languages():
+        raise HTTPException(503, "offline speech not configured")
+    with _lock:
+        now = time.monotonic()
+        for key in list(_grants):
+            if _grants[key][1] <= now:
+                del _grants[key]
+        if len(_grants) >= 8:
+            raise HTTPException(429, "busy")
+        grant = secrets.token_urlsafe(32)
+        _grants[grant] = (body.lang, now+15)
+        return {"grant":grant}
+
+
+# Separate router: a WebSocket has no Request/Response dependency. Require a short-lived
+# authenticated POST grant, in addition to verifying origin and loopback again here.
+speech_router = APIRouter()
+
+
+@speech_router.websocket("/api/assist/voice/stream")
+async def speech_socket(socket: WebSocket):
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    scheme = "https" if socket.url.scheme == "wss" else "http"
+    if (not socket.client or socket.client.host not in loopback or socket.url.hostname not in loopback
+            or socket.headers.get("origin") != f"{scheme}://{socket.url.netloc}"):
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    try:
+        key = await asyncio.wait_for(socket.receive_text(), timeout=5)
+        with _lock:
+            lang, deadline = _grants.pop(key, ("",0))
+        if deadline <= time.monotonic():
+            await socket.close(code=1008)
+            return
+        from .core.assist_speech import SpeechStream
+        engine = await asyncio.to_thread(SpeechStream,lang)
+        await socket.send_json({"ready":True})
+        deadline = time.monotonic()+60
+        while time.monotonic() < deadline:
+            chunk = await asyncio.wait_for(socket.receive_bytes(), timeout=5)
+            result = await asyncio.to_thread(engine.accept,chunk)
+            if result["text"]:
+                await socket.send_json(result)
+        await socket.close(code=1000)
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        await socket.close(code=1008)

@@ -1257,10 +1257,11 @@ if [ -n "$CORE_TOKEN" ] && command -v git >/dev/null 2>&1; then
         git -c http.proxy="$MESHCTX_GIT_PROXY" -c https.proxy="$MESHCTX_GIT_PROXY" clone --depth 1 "https://${CORE_TOKEN}@github.com/LucyAndLuna2023/meshctx-core.git" "${CORE_TMP}/core" >/dev/null 2>&1 && CORE_CLONE_OK=1
     fi
     if [ "$CORE_CLONE_OK" = "1" ]; then
-        # 真实核心算法模块递归落地到 src/core（跳过顶层 __init__.py 保留开源 stub 路由,
-        # 闭源业务模块覆盖同名 stub + 补入闭源独有模块, 检测逻辑按 desktop_tool.py 落地判定完整版）
-        # 与 install-mac.sh 保持一致：递归复制 + 保留子目录结构，未来核心新增子目录模块也不遗漏
-        (cd "${CORE_TMP}/core/src/core" && find . -name '*.py' ! -path './__init__.py' | tar -cf - -T -) | (cd "${INSTALL_DIR}/src/core" && tar -xf -)
+        if ! (cd "$INSTALL_DIR" && bash scripts/overlay_core.sh "$CORE_TMP/core/src/core"); then
+            rm -rf "$CORE_TMP"
+            echo "Core overlay failed. Refusing to report a full installation." >&2
+            exit 1
+        fi
         echo -e "  ${GREEN}✓${NC} Closed-source core installed as one product (full build)"
     else
         echo -e "${YELLOW}⚠ Closed-source core fetch failed (token/network) — continuing with open-source build (full engine, Open Core). Re-run with MESHCTX_CORE_TOKEN to add the core later${NC}"

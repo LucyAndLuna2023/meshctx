@@ -120,7 +120,62 @@
     c.getContext("2d").drawImage(v,0,0,c.width,c.height);
     return c.toDataURL("image/jpeg", .76).split(",")[1];
   }
-  api("capabilities").then(({models}) => {
+  // When an offline model is configured, never fall back silently to a network recognizer.
+  let offline = false;
+  async function listenLocal() {
+    let audio, socket, source, node, input;
+    const session = mic = {abort() {
+      if (node) { node.port.onmessage = null; node.disconnect(); }
+      if (source) source.disconnect();
+      if (socket) socket.close();
+      if (input) input.getTracks().forEach(t => t.stop());
+      if (audio) audio.close().catch(() => {});
+    }};
+    const end = () => { if (mic === session) { mute(); invalidate("off"); } };
+    $("voice").setAttribute("aria-pressed","true");
+    try {
+      audio = new AudioContext({sampleRate:16000});
+      await audio.resume();
+      await audio.audioWorklet.addModule("/static/lib/assist-audio.js");
+      if (mic !== session) return;
+      input = await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1}});
+      if (mic !== session) { input.getTracks().forEach(t=>t.stop()); return; }
+      input.getAudioTracks()[0].onended = end;
+      const {grant} = await api("voice",{lang});
+      if (mic !== session) return;
+      const url = new URL("/api/assist/voice/stream",location.href);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(url);
+      socket.onopen = () => { if (mic === session) socket.send(grant); };
+      socket.onclose = end;
+      socket.onmessage = e => {
+        if (mic !== session) return;
+        const msg = JSON.parse(e.data);
+        if (msg.ready) {
+          source = audio.createMediaStreamSource(input);
+          node = new AudioWorkletNode(audio,"assist-capture");
+          node.port.onmessage = event => {
+            if (mic !== session) return;
+            if (event.data === "speech") { invalidate("listening"); return; }
+            if (socket.readyState !== 1 || socket.bufferedAmount > 32000) { end(); return; }
+            socket.send(event.data);
+          };
+          source.connect(node).connect(audio.destination);
+          show("listening");
+        } else if (msg.text) {
+          invalidate("listening");
+          if (msg.final) $("draft").value = msg.text;
+          $("interim").textContent = msg.final ? "" : msg.text;
+        }
+      };
+    } catch {
+      if (mic === session) { mute(); show("error"); }
+    }
+  }
+  api("capabilities").then(({models, offline: languages}) => {
+    offline = (languages || []).includes(lang);
+    if (offline) $("voice").textContent += " · " + $("empty").textContent.trim();
+    $("voice").disabled = false;
     for (const name of models) $("model").add(new Option(name, name));
   }).catch(() => show("error"));
   $("ask").onclick = async () => {
@@ -151,6 +206,7 @@
   $("voice").onclick = () => {
     invalidate("ready");
     if (mic) { mute(); return; }
+    if (offline) { listenLocal(); return; }
     try {
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       const recognizer = mic = new Recognition();

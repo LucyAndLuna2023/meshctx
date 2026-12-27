@@ -38,7 +38,16 @@ def write_json(path: Path, data) -> None:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        # Windows readers and indexing services can briefly deny delete sharing.
+        # Retry only the atomic commit, never reapply the user's mutation.
+        for delay in (.01, .02, .04, .08, .16, .32, None):
+            try:
+                os.replace(name, path)
+                break
+            except PermissionError as exc:
+                if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
     finally:
         Path(name).unlink(missing_ok=True)
 

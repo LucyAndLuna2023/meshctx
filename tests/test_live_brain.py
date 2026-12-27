@@ -53,3 +53,19 @@ def test_unavailable_speech_is_not_success(monkeypatch):
     voice = VoiceChat()
     monkeypatch.setattr(voice, "_system_stt", lambda audio: "  ")
     assert not voice.transcribe_sync(bytes(32000)).success
+
+
+def test_batched_effective_information_matches_scalar_reference():
+    from itertools import combinations
+    from src.core.brain_iit import DiscreteSystem, IITPhiComputer
+    system = DiscreteSystem(n_elements=5)
+    computer = IITPhiComputer(system)
+    parts = [part for k in range(6) for part in combinations(range(5), k)]
+    for part in parts + [(4, 2, 0), (3, 1)]:
+        conditionals = [system.marginalize(i, list(part)) for i in range(32)]
+        mean = np.clip(sum(conditionals)/32, 1e-12, 1.)
+        reference = 0.
+        for conditional in conditionals:
+            p = np.clip(conditional,1e-12,1.)
+            reference += np.sum(p*np.log(p/mean))/32
+        assert computer.compute_effective_information(part) == pytest.approx(reference,abs=1e-12,rel=1e-12)

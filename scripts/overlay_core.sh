@@ -11,43 +11,4 @@
 set -euo pipefail
 
 CORE_SRC="${1:-/tmp/meshctx-core/src/core}"
-[ -d "$CORE_SRC" ] || { echo "FAIL: core 源目录不存在: $CORE_SRC"; exit 1; }
-
-ADDED=0
-REPLACED=0
-KEPT=0
-while IFS= read -r f; do
-  f="${f#./}"
-  [ -z "$f" ] && continue
-  if [ ! -f "src/core/$f" ]; then
-    mkdir -p "$(dirname "src/core/$f")"
-    cp "$CORE_SRC/$f" "src/core/$f"
-    ADDED=$((ADDED+1))
-  elif grep -q -e '本文件为 meshctx 开源接口 stub' \
-               -e 'meshctx-core required (private repo)' \
-               -e 'class _MeshCtxStubProxy' \
-               -e '_StubProxy' \
-               -e 'meshctx-core (private) NOT installed' "src/core/$f" 2>/dev/null; then
-    cp "$CORE_SRC/$f" "src/core/$f"
-    REPLACED=$((REPLACED+1))
-  else
-    KEPT=$((KEPT+1))
-    echo "keep public(real): $f"
-  fi
-done < <(cd "$CORE_SRC" && find . -name '*.py' ! -path './__init__.py' | sort)
-echo "core overlay: added=$ADDED replaced_stub=$REPLACED kept_public=$KEPT"
-
-# 门禁: 公开仓已修复的 auth_v2(回环信任) 必须保留在包内 — 回归保护
-if grep -q "_is_loopback_client" src/core/auth_v2.py 2>/dev/null; then
-  echo "OK: public auth_v2 preserved (loopback trust)"
-else
-  echo "FAIL: auth_v2 被私有镜像覆盖, 回环信任丢失 — 禁止发布"
-  exit 1
-fi
-# 门禁: crypto 必须是私有真身 (stub 会破坏 key 加密)
-if grep -q -e '_MeshCtxStubProxy' -e 'meshctx-core required (private repo)' src/core/crypto.py 2>/dev/null; then
-  echo "FAIL: crypto.py 仍为 stub — 闭源核心未落地"
-  exit 1
-fi
-
-test -f src/core/desktop_tool.py && echo "OK: closed-source core bundled" || { echo "FAIL: core copy missing"; exit 1; }
+exec python3 scripts/overlay_core.py "$CORE_SRC"

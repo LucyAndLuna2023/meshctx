@@ -2526,7 +2526,7 @@ function applyModelOptions(list, isErr){
   model = sel.value;
   renderModelMenu(opts);
   updateModelBtnLabel();
-  switchModel();
+  if (!isErr) switchModel(false);
   // 同步 Ctrl+K 快捷切换指令（已配置/可用模型在前，最多 8 个）
   MODEL_COMMANDS = opts.filter(function(m){ return !m.disabled && m.id !== '__add__'; }).slice(0, 8).map(function(m){
     return { id:'model-'+m.id.replace(/[^a-z0-9]/gi,'-'), icon:m.icon||'🧩',
@@ -2606,7 +2606,7 @@ function pickModelMenu(i){
   if (sel) sel.value = m.id;
   closeModelMenu();
   updateModelBtnLabel();
-  switchModel();
+  if (!isErr) switchModel(false);
 }
 // 键盘导航 (002codex round45 P4 同类: 方向键/Enter/ESC)
 document.getElementById('modelSelectBtn').addEventListener('keydown', function(e){
@@ -3303,7 +3303,7 @@ function submitAddModel(){
   .catch(function(e){ st.textContent='⚠ '+e; });
 }
 
-function switchModel() {
+function switchModel(persist = true) {
   const v = document.getElementById('modelSelect').value;
   if (v === '__reload__') { _lmRetries = 0; loadModels(true); return; }  // ⚠ 重试加载
   if (v === '__add__') { openAddModel(); return; }   // ➕ 打开添加模态
@@ -3314,6 +3314,7 @@ function switchModel() {
   const icon = providerIcon(prov);
   document.getElementById('modelInfo').innerHTML = `<span data-lang-key="chat_model">${t('chat_model')}</span>: ${icon} ${model}`;
   document.getElementById('panelModel').textContent = model;
+  if (!persist) return;
   // v3.131.3 真切换: 选中即持久为默认 (PATCH default 同时设置运行时 env),
   // 失败回退会话级 /api/model/switch — 消除"重启后切回旧模型"的假切换
   fetch('/api/models/' + encodeURIComponent(v) + '/default', {method:'PATCH'})
