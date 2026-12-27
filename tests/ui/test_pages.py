@@ -78,3 +78,17 @@ def test_capture_policy(page,server_url):
         assert r.headers["x-frame-options"]==("SAMEORIGIN" if path=="/ui/chat" else "DENY")
         directive="microphone=(self)" if path=="/ui/assist" else "microphone=()"
         assert directive in r.headers["permissions-policy"]
+
+
+@pytest.mark.parametrize("lang", LANGUAGE_CODES)
+def test_chat_preserves_locale_across_pages(page, server_url, lang):
+    previous = "zh" if lang == "en" else "en"
+    page.context.add_cookies([dict(name="meshctx_lang", value=lang, url=server_url)])
+    page.add_init_script("localStorage.setItem('meshctx-lang', '" + previous + "')")
+    page.goto(server_url + "/ui/chat")
+    assert page.locator("#langSelect").input_value() == lang
+    assert page.locator("html").get_attribute("lang") == lang
+    assert page.locator("html").get_attribute("dir") == ("rtl" if lang in ("ar","he","fa") else "ltr")
+    assert page.evaluate("localStorage.getItem('meshctx-lang')") == lang
+    page.goto(server_url + "/ui/assist")
+    assert page.locator("#locale").input_value() == lang

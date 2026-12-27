@@ -329,9 +329,8 @@ function switchLang(lang) {
 }
 (function(){
     var serverLang = window.__lang || 'zh';
-    var saved = localStorage.getItem('meshctx_lang') || serverLang;
     var sel = document.getElementById('langSelect');
-    if (sel) sel.value = saved;
+    if (sel) sel.value = serverLang;
 })();
 // ── Service Worker 注册 (PWA) ──
 if ('serviceWorker' in navigator) {

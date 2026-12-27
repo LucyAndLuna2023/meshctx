@@ -2049,7 +2049,8 @@ async def agent_start():
     plugin = k.plugins.get("agent_loop")
     if not plugin:
         raise HTTPException(404, "agent_loop plugin not loaded")
-    await plugin.start_loop()
+    from starlette.concurrency import run_in_threadpool
+    await run_in_threadpool(plugin.start)
     return {"status": "started", "message": "Agent loop started"}
 
 
@@ -2062,7 +2063,8 @@ async def agent_stop():
     plugin = k.plugins.get("agent_loop")
     if not plugin:
         raise HTTPException(404, "agent_loop plugin not loaded")
-    await plugin.stop_loop()
+    from starlette.concurrency import run_in_threadpool
+    await run_in_threadpool(plugin.stop)
     return {"status": "stopped", "message": "Agent loop stopped"}
 
 
@@ -2625,7 +2627,7 @@ async def ws_stats():
     plugin = k.plugins.get("websocket") if k._started else None
     if not plugin:
         return {"status": "disabled"}
-    return plugin.manager.stats()
+    return plugin.stats()
 
 # ── v3.118 统一资源面板 (ResourceManager) ─────────────────
 

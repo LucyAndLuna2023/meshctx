@@ -64,7 +64,12 @@
   });
   $("locale").onchange = () => {
     stop();
-    document.cookie = "meshctx_lang=" + $("locale").value + ";path=/;SameSite=Lax";
+    const lang = $("locale").value;
+    document.cookie = "meshctx_lang=" + lang + ";path=/;SameSite=Lax;max-age=31536000";
+    try {
+      localStorage.setItem("meshctx_lang", lang);
+      localStorage.setItem("meshctx-lang", lang);
+    } catch (_) { /* Cookie remains authoritative when storage is unavailable. */ }
     location.reload();
   };
   function mark(x, y) {

@@ -151,3 +151,37 @@ def test_missing_item_pages_are_translated(name, label, monkeypatch):
         response = client.get("/ui/" + name + "/missing")
         assert response.status_code == 404
         assert t(label, lang) in response.text and "{{" not in response.text
+
+
+def test_agent_lifecycle_matches_installed_plugin(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from src import main
+    from src.core.agent_loop import AgentLoopPlugin
+
+    plugin = AgentLoopPlugin()
+    kernel = SimpleNamespace(_started=False, plugins={"agent_loop": plugin})
+    monkeypatch.setattr(main, "get_kernel", lambda: kernel)
+    client = TestClient(main.app)
+    assert client.post("/agent/start").status_code == 503
+    kernel._started = True
+    for operation in ("start", "start", "stop", "stop"):
+        response = client.post("/agent/" + operation)
+        assert response.status_code == 200
+        assert plugin.stats()["running"] == (operation == "start")
+        assert client.get("/agent/status").json()["stats"]["running"] == (operation == "start")
+    assert plugin.step()["phase"] == "stopped"
+
+
+def test_websocket_stats_matches_installed_plugin(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from src import main
+    from src.core.websocket_plugin import WebSocketPlugin
+    plugin = WebSocketPlugin()
+    kernel = SimpleNamespace(_started=True, plugins={"websocket": plugin})
+    monkeypatch.setattr(main, "get_kernel", lambda: kernel)
+    client = TestClient(main.app)
+    assert client.get("/ws/stats").json() == plugin.stats()
+    plugin.clients.add(object())
+    assert client.get("/ws/stats").json()["clients"] == 1
