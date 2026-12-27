@@ -21,4 +21,5 @@ cryptography>=3.4.8,<49
 # Browser automation (meshctx browser command) - 001geo audit 2026-08-16
 playwright>=1.45.0
 Pillow>=10.4
+psutil>=5.9
 segno>=1.6,<2

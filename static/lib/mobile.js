@@ -247,14 +247,16 @@
     }
     if (follow || messages.at(-1)?.sender==="pc") history.scrollTop=history.scrollHeight;
   }
+  let refreshing=0;
   async function refresh() {
     const n=++generation;
+    refreshing++;
     try {
       const state=await request("state?device="+encodeURIComponent(selected));
       if (generation===n) render(state);
     } catch (_) {
       if (n===generation) { $("status").textContent=t("error"); $("controls").disabled=true; }
-    }
+    } finally { refreshing--; }
   }
   async function act(button, run) {
     const el=$(button);
@@ -320,6 +322,6 @@
     location.reload();
   };
   refresh();
-  setInterval(()=>{if (!document.hidden) refresh();},2500);
+  setInterval(()=>{if (!document.hidden && !refreshing) refresh();},2500);
   document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
 })();

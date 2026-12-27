@@ -347,3 +347,45 @@ def test_concurrent_phone_writers_dont_hold_up_snapshot_or_duplicate(box):
             db.execute("DELETE FROM messages")
             assert len(pool.submit(box.state, devices[0][0]).result(timeout=3)["messages"]) == 4
     assert not box.state(devices[0][0])["messages"]
+
+
+def test_address_picker_uses_local_interfaces_without_dns(monkeypatch):
+    from types import SimpleNamespace
+    import psutil
+
+    def addr(ip):
+        return SimpleNamespace(family=socket.AF_INET, address=ip)
+
+    def no_lookup(*args, **kwargs):
+        pytest.fail("phone state must not look up the machine hostname")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_lookup)
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {
+        "lo": [addr("127.0.0.1")],
+        "en0": [addr("192.168.3.4"), addr("1.1.1.1")],
+        "br-test": [addr("172.25.0.1")],
+    })
+    assert phone.addresses() == ["192.168.3.4"]
+
+
+def test_interface_scan_does_not_block_listener_lock(tmp_path, monkeypatch):
+    import threading
+
+    hub = phone.Hub(tmp_path)
+    started, resume = threading.Event(), threading.Event()
+
+    def slow_scan():
+        started.set()
+        assert resume.wait(10)
+        return []
+
+    monkeypatch.setattr(phone, "addresses", slow_scan)
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(hub.state, "")
+        try:
+            assert started.wait(5)
+            assert hub.lock.acquire(blocking=False)
+            hub.lock.release()
+        finally:
+            resume.set()
+        assert task.result()["enabled"] is False

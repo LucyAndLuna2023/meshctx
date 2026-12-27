@@ -477,6 +477,8 @@ def certificate(root, host):
 
 
 def addresses():
+    # Hostnames can require a multi-second network lookup on macOS, and may
+    # resolve to another machine. Only suggest addresses on local interfaces.
     choices = set()
     try:
         import psutil
@@ -490,14 +492,6 @@ def addresses():
                     except ValueError:
                         pass
     except (ImportError, OSError):
-        pass
-    try:
-        for addr in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            try:
-                choices.add(Bind(host=addr[4][0]).host)
-            except ValueError:
-                pass
-    except OSError:
         pass
     choices.discard("127.0.0.1")
     return sorted(choices)
@@ -581,10 +575,12 @@ class Hub:
     def state(self, device):
         with self.lock:
             enabled = bool(self.worker and self.worker.is_alive())
-            return dict(enabled=enabled, host=self.address.host if enabled else "",
-                        port=self.address.port if enabled else 39443,
-                        choices=[] if enabled else addresses(), now=int(time.time()),
-                        **self.box.state(device))
+            address = self.address if enabled else None
+        # Interface discovery and read-only snapshots must never delay start/stop.
+        return dict(enabled=enabled, host=address.host if address else "",
+                    port=address.port if address else 39443,
+                    choices=[] if enabled else addresses(), now=int(time.time()),
+                    **self.box.state(device))
 
 
 _init = threading.Lock()

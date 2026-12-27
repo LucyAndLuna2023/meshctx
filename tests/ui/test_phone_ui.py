@@ -46,7 +46,10 @@ def test_paired_conversation(page, server_url):
     open_page(page, server_url, "zh")
     page.fill("#host", host)
     page.fill("#port", str(port))
-    page.click("#enable")
+    with page.expect_response("**/api/mobile/enable") as enabled:
+        page.click("#enable")
+    assert enabled.value.status == 200
+    expect(page.locator("#off")).to_be_visible()
     try:
         page.click("#invite")
         expect(page.locator("#qr")).to_be_visible()
@@ -121,7 +124,10 @@ def test_phone_picture_consent_and_manual_reply(page, server_url):
     open_page(page, server_url, "en")
     page.fill("#host", host)
     page.fill("#port", str(port))
-    page.click("#enable")
+    with page.expect_response("**/api/mobile/enable") as enabled:
+        page.click("#enable")
+    assert enabled.value.status == 200
+    expect(page.locator("#off")).to_be_visible()
     try:
         page.click("#invite")
         expect(page.locator("#qr")).to_be_visible()
