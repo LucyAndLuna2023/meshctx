@@ -81,29 +81,39 @@ class MemoryBackup:
         self._running = True
     def stop(self):
         self._running = False
+    @staticmethod
+    def _valid_name(name):
+        return isinstance(name, str) and name not in ("", ".", "..") and not any(
+            char in name for char in ("/", "\\", ":", "\x00")
+        )
+
     def backup(self, data=None, label=""):
         """创建备份 — 兼容开源/完整版"""
-        import json, time
-        os.makedirs(self.backup_dir, exist_ok=True)
-        ts = time.strftime("%Y%m%d_%H%M%S")
-        name = label or ts
-        path = os.path.join(self.backup_dir, f"{name}.json")
+        from src.local_store import write_json
+        name = label or time.strftime("%Y%m%d_%H%M%S")
+        if not self._valid_name(name):
+            return None
+        path = Path(self.backup_dir) / f"{name}.json"
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data or {}, f, ensure_ascii=False, indent=2)
-            return path
-        except Exception:
+            write_json(path, data or {})
+            return str(path)
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not commit a memory backup")
             return None
     def restore(self, name=""):
         """恢复备份 — 兼容开源/完整版"""
         import json, glob
         if name:
+            if not self._valid_name(name):
+                return None
             path = os.path.join(self.backup_dir, name if name.endswith('.json') else f"{name}.json")
-            if os.path.exists(path):
+            if os.path.isfile(path) and not os.path.islink(path):
                 with open(path, encoding="utf-8") as f:
                     return json.load(f)
+            return None
         # 找最新备份
-        files = sorted(glob.glob(os.path.join(self.backup_dir, "*.json")))
+        files = sorted(f for f in glob.glob(os.path.join(self.backup_dir, "*.json"))
+                       if os.path.isfile(f) and not os.path.islink(f))
         if files:
             with open(files[-1], encoding="utf-8") as f:
                 return json.load(f)
@@ -112,6 +122,7 @@ class MemoryBackup:
         """列出所有备份"""
         import glob
         os.makedirs(self.backup_dir, exist_ok=True)
-        files = sorted(glob.glob(os.path.join(self.backup_dir, "*.json")))
+        files = sorted(f for f in glob.glob(os.path.join(self.backup_dir, "*.json"))
+                       if os.path.isfile(f) and not os.path.islink(f))
         return [os.path.basename(f) for f in files]
 

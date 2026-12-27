@@ -3351,6 +3351,7 @@ function refreshProjectIndex(){
 
 
 # ── DictLoader 初始化 ───────────────────────────────────────────
+from html import escape as escape_html
 from src.i18n import t as i18n_t, get_lang as i18n_get_lang, TRANSLATIONS as i18n_translations, LANGUAGES, LANGUAGE_CODES
 # 内嵌模板(DictLoader)默认优先: 它是运行时权威版本, 且 PyInstaller 打包时只有它。
 # 若 FileSystemLoader 在前, 磁盘上的旧 templates/*.html 会覆盖内嵌模板,
@@ -3650,7 +3651,7 @@ async def project_detail(request: Request, project_id: str):
     engine = _engine(request)
     project = engine.get_project(project_id)
     if not project:
-        return HTMLResponse("<h2>{{ t('项目不存在') }}</h2>", status_code=404)
+        return HTMLResponse(f"<h2>{escape_html(i18n_t('项目不存在', i18n_get_lang(request)))}</h2>", status_code=404)
 
     conversations = engine.list_conversations(project_id)
     memories = engine.get_memories(project_id)
@@ -3702,7 +3703,7 @@ async def conversation_view(request: Request, conversation_id: str):
     engine = _engine(request)
     conv = engine.get_conversation(conversation_id)
     if not conv:
-        return HTMLResponse("<h2>{{ t('会话不存在') }}</h2>", status_code=404)
+        return HTMLResponse(f"<h2>{escape_html(i18n_t('会话不存在', i18n_get_lang(request)))}</h2>", status_code=404)
 
     messages = engine.get_messages(conversation_id, limit=200)
     project = engine.get_project(conv.project_id)

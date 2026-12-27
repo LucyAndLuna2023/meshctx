@@ -1109,20 +1109,23 @@ async def serve_legal_i18n():
 # ─── 安装脚本 ────────────────────────────────────────
 from fastapi.responses import FileResponse
 
+def _installer_response(name: str):
+    for directory in (ASSET_ROOT, _docs_dir, Path("/opt/meshctx")):
+        script = directory / name
+        if script.is_file():
+            return FileResponse(script, media_type="text/plain")
+    raise HTTPException(404, "Installer unavailable")
+
+
 @app.get("/install.sh")
 async def serve_install_script():
-    """curl -fsSL meshctx.com/install.sh | bash"""
-    script_path = Path(__file__).resolve().parent.parent / "install.sh"
-    if not script_path.exists():
-        script_path = Path("/opt/meshctx/install.sh")
-    return FileResponse(script_path, media_type="text/plain")
+    return _installer_response("install.sh")
+
 
 @app.get("/install.bat")
 async def serve_install_bat():
-    script_path = Path(__file__).resolve().parent.parent / "install.bat"
-    if not script_path.exists():
-        script_path = Path("/opt/meshctx/install.bat")
-    return FileResponse(script_path, media_type="text/plain")
+    return _installer_response("install.bat")
+
 
 # ─── Web UI 路由 (延迟导入避免循环) ────────────────────
 from .web_ui import router as web_ui_router
@@ -2486,12 +2489,15 @@ async def create_backup(label: str = ""):
     """创建记忆备份"""
     try:
         engine = get_memory_engine()
-        data = {
-            "projects": {pid: p.model_dump() if hasattr(p,'model_dump') else str(p) for pid, p in engine.projects.items()},
-            "conversations": {cid: c.model_dump() if hasattr(c,'model_dump') else str(c) for cid, c in engine.conversations.items()},
-            "memories": {mid: m.model_dump() if hasattr(m,'model_dump') else str(m) for mid, m in engine.memories.items()},
-        }
+        from fastapi.encoders import jsonable_encoder
+        data = jsonable_encoder({
+            "projects": engine.projects,
+            "conversations": engine.conversations,
+            "memories": engine.memories,
+        })
         path = _memory_backup.backup(data, label)
+        if not path:
+            raise HTTPException(500, "Could not save the backup")
         return {"status": "ok", "path": path}
     except HTTPException:
         raise
@@ -2502,7 +2508,10 @@ async def create_backup(label: str = ""):
 async def restore_backup(name: str = ""):
     """恢复记忆备份"""
     try:
-        data = _memory_backup.restore(name)
+        try:
+            data = _memory_backup.restore(name)
+        except ValueError:
+            raise HTTPException(422, "Unreadable memory backup") from None
         if data is None:
             return {"status": "error", "message": "无可用备份"}
         return {"status": "ok", "keys": list(data.keys())}
@@ -3253,11 +3262,12 @@ async def list_models():
     }
 
 @app.post("/api/model/switch")
-async def switch_model(request: Request):
+async def switch_model(body: dict):
     """切换当前模型"""
     from src.model_registry import get_registry
-    body = await request.json()
     model_id = body.get("model_id", "")
+    if not isinstance(model_id, str) or not model_id:
+        raise HTTPException(400, "model_id required")
     reg = get_registry()
     if model_id not in reg._entries:
         raise HTTPException(400, f"模型 {model_id} 未配置，请先 meshctx model add {model_id}")
@@ -3941,15 +3951,24 @@ async def feishu_notify(req: Request):
 # Windows 管理 API (v2.10.1)
 # ═══════════════════════════════════════════════════
 
+def _windows_backend(method: str):
+    import shutil
+    from src.core.win_admin import get_win_admin
+    if sys.platform != "win32" or not shutil.which("powershell"):
+        raise HTTPException(503, "Windows PowerShell unavailable")
+    backend = get_win_admin()
+    if not callable(getattr(backend, method, None)):
+        raise HTTPException(501, "Windows operation unavailable in this build")
+    return backend
+
+
 @app.get("/api/win/status")
 async def win_status():
-    """Windows连接状态"""
     try:
-        from src.core.win_admin import get_win_admin
-        wa = get_win_admin()
-        return {"available": wa.available, "powershell": str(wa.available)}
-    except Exception:
-        return {"available": False, "note": "Windows admin not available on this platform"}
+        _windows_backend("get_system_info")
+    except HTTPException as exc:
+        return {"available": False, "note": exc.detail}
+    return {"available": True, "powershell": "True"}
 
 
 @app.post("/api/win/execute")
@@ -3967,8 +3986,7 @@ async def win_execute(req: Request):
     if not command:
         raise HTTPException(400, t('error_missing_command'))
     
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("execute")
     result = await wa.execute(command, timeout, confirmed)
     return result.to_dict()
 
@@ -3976,16 +3994,19 @@ async def win_execute(req: Request):
 @app.get("/api/win/services")
 async def win_services(filter: str = ""):
     """列出Windows服务"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
-    services = await wa.list_services(filter)
-    return {"count": len(services), "services": [s.to_dict() for s in services]}
+    from starlette.concurrency import run_in_threadpool
+    wa = _windows_backend("get_services")
+    services = await run_in_threadpool(wa.get_services)
+    if isinstance(services, dict):
+        services = [services]
+    if filter:
+        services = [s for s in services if filter.casefold() in str(s.get("Name", "")).casefold()]
+    return {"count": len(services), "services": services}
 
 
 @app.post("/api/win/service/{name}/{action}")
 async def win_service_action(name: str, action: str, req: Request = None):
     """Windows服务操作: start/stop/restart"""
-    import json as _j
     confirmed = False
     if req:
         try:
@@ -3994,8 +4015,11 @@ async def win_service_action(name: str, action: str, req: Request = None):
         except Exception:
             pass  # 非关键路径：silent fallback 是预期行为
     
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    methods = {"start": "start_service", "stop": "stop_service",
+               "restart": "restart_service", "info": "get_service"}
+    if action not in methods:
+        raise HTTPException(400, f"Unknown action: {action}")
+    wa = _windows_backend(methods[action])
     
     if action == "start":
         result = await wa.start_service(name, confirmed)
@@ -4006,8 +4030,6 @@ async def win_service_action(name: str, action: str, req: Request = None):
     elif action == "info":
         svc = await wa.get_service(name)
         return svc.to_dict() if svc else {"error": "Service not found"}
-    else:
-        raise HTTPException(400, f"Unknown action: {action}")
     
     return result.to_dict()
 
@@ -4015,9 +4037,11 @@ async def win_service_action(name: str, action: str, req: Request = None):
 @app.get("/api/win/processes")
 async def win_processes():
     """列出Windows进程"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
-    procs = await wa.process_list(30)
+    from starlette.concurrency import run_in_threadpool
+    wa = _windows_backend("get_processes")
+    procs = await run_in_threadpool(wa.get_processes, 30)
+    if isinstance(procs, dict):
+        procs = [procs]
     return {"count": len(procs), "processes": procs}
 
 
@@ -4033,8 +4057,7 @@ async def win_process_kill(req: Request):
     name = body.get("name", "")
     confirmed = body.get("confirmed", False)
     
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("process_kill")
     result = await wa.process_kill(pid, name, confirmed)
     return result.to_dict()
 
@@ -4042,16 +4065,15 @@ async def win_process_kill(req: Request):
 @app.get("/api/win/system")
 async def win_system():
     """Windows系统信息"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
-    return await wa.get_system_info()
+    from starlette.concurrency import run_in_threadpool
+    wa = _windows_backend("get_system_info")
+    return await run_in_threadpool(wa.get_system_info)
 
 
 @app.get("/api/win/browsers")
 async def win_browsers():
     """列出已安装浏览器"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("get_browsers")
     return {"browsers": await wa.get_browsers()}
 
 
@@ -4070,8 +4092,7 @@ async def win_open(req: Request):
     if not url:
         raise HTTPException(400, t('error_missing_url'))
     
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("open_url")
     result = await wa.open_url(url, browser, confirmed)
     return result.to_dict()
 
@@ -4081,24 +4102,21 @@ async def win_registry(path: str = "", name: str = ""):
     """读取注册表"""
     if not path:
         raise HTTPException(400, t('error_missing_path'))
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("reg_read")
     return await wa.reg_read(path, name)
 
 
 @app.get("/api/win/network")
 async def win_network():
     """Windows网络信息"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("network_info")
     return await wa.network_info()
 
 
 @app.get("/api/win/software")
 async def win_software():
     """已安装软件列表"""
-    from src.core.win_admin import get_win_admin
-    wa = get_win_admin()
+    wa = _windows_backend("installed_software")
     return {"software": await wa.installed_software()}
 
 
@@ -8555,10 +8573,9 @@ async def browser_revoke():
 
 
 @app.post("/api/browser/action")
-async def browser_action(request: Request):
+async def browser_action(body: dict):
     """执行浏览器操作 (过 SafetyGate 三级分级)"""
     try:
-        body = await request.json()
         from src.core.browser_safety import get_browser_gate
         gate = await get_browser_gate()
         return await gate.execute(body)
@@ -8567,13 +8584,14 @@ async def browser_action(request: Request):
 
 
 @app.post("/api/browser/confirm")
-async def browser_confirm(request: Request):
+async def browser_confirm(body: dict):
     """用户确认/拒绝挂起的 confirm 级操作"""
+    if not isinstance(body.get("approved"), bool) or not isinstance(body.get("action_id"), str):
+        raise HTTPException(400, "action_id and boolean approved required")
     try:
-        body = await request.json()
         from src.core.browser_safety import get_browser_gate
         gate = await get_browser_gate()
-        return await gate.confirm(body.get("action_id", ""), bool(body.get("approved", False)))
+        return await gate.confirm(body["action_id"], body["approved"])
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
@@ -9692,11 +9710,8 @@ async def permissions_get():
 
 
 @app.put("/api/permissions")
-async def permissions_put(request: Request):
+async def permissions_put(body: dict):
     from src.permissions import save_permissions
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(400, "body must be a JSON object")
     try:
         return {"ok": True, "permissions": save_permissions(
             body.get("mode", "standard"),
