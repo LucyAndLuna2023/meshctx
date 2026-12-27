@@ -15,9 +15,10 @@ def test_page_matrix(ui_browser,server_url,lang):
         parser.route("**/*", lambda route: route.abort())
         parser.evaluate("""() => {
             window.compiled = new Set();
-            window.check = html => {
+            window.check = ([html,lang]) => {
                 const doc = new DOMParser().parseFromString(html, 'text/html');
                 const errors = [];
+                if (doc.documentElement.lang !== lang) errors.push('incorrect page language');
                 for (const script of doc.scripts) {
                     if (script.src || (script.type && !['text/javascript','application/javascript'].includes(script.type))) continue;
                     const body = script.textContent;
@@ -43,7 +44,7 @@ def test_page_matrix(ui_browser,server_url,lang):
             if not response.ok or "<html" not in text.lower():
                 failures.append((path, response.status))
                 continue
-            errors = parser.evaluate("html => window.check(html)", text)
+            errors = parser.evaluate("inputs => window.check(inputs)", [text, lang])
             if errors:
                 failures.append((path, errors))
         assert not failures

@@ -355,3 +355,21 @@ class TestModelRegistry:
         assert "deepseek-v4-flash" in models
         assert "gpt-4o-mini" in models
         assert "claude-sonnet-4-latest" in models
+
+
+def test_parallel_calls_overlap_and_preserve_response_order(engine):
+    import threading
+    ready = threading.Barrier(3,timeout=5)
+    def concurrent(prompt, model):
+        ready.wait()
+        return model
+    models = ["a","b","c"]
+    result = engine.compare("test", models, executor=concurrent, parallel=True)
+    assert not result.error_count
+    assert [r.response for r in result.responses]==models
+    assert [r.blind_id for r in result.responses]==["Model-A","Model-B","Model-C"]
+    caller = threading.get_ident()
+    def sequential(prompt, model):
+        assert threading.get_ident() == caller
+        return model
+    assert not engine.compare("test", models, executor=sequential, parallel=False).error_count

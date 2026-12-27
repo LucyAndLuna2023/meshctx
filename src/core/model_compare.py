@@ -1,4 +1,5 @@
 """Model Compare — 开源版 (全功能 stub)"""
+from concurrent.futures import ThreadPoolExecutor
 import time
 import asyncio
 import random
@@ -123,7 +124,6 @@ class ModelCompareEngine:
         responses = []
         errors = 0
         self._blind_map = {}
-        blind_counter = 0
 
         # Try real LLM executor if none provided
         if executor is None and prompt and prompt.strip():
@@ -149,34 +149,29 @@ class ModelCompareEngine:
             except Exception:
                 pass  # fall through to simulated
 
-        for model in models:
-            t1 = time.perf_counter()
-            r = ResponseInfo(model=model)
+        def evaluate(model):
+            start = time.perf_counter()
+            response = ResponseInfo(model=model)
             try:
-                if not prompt or not prompt.strip():
-                    r.latency_ms = 0
-                    if blind:
-                        blind_counter += 1
-                        r.blind_id = f"Model-{chr(64 + blind_counter)}"
-                        self._blind_map[r.blind_id] = model
-                    continue
-                elif executor:
-                    resp_text = executor(prompt, model)
-                else:
-                    resp_text = f"[simulated] {model} response to: {prompt[:50]}"
-                r.response = resp_text
-                r.latency_ms = (time.perf_counter() - t1) * 1000
-            except Exception as e:
-                r.error = str(e)
-                r.latency_ms = (time.perf_counter() - t1) * 1000
-                errors += 1
+                response.response = (executor(prompt, model) if executor else
+                                     f"[simulated] {model} response to: {prompt[:50]}")
+            except Exception as exc:
+                response.error = str(exc) or type(exc).__name__
+            response.latency_ms = (time.perf_counter() - start) * 1000
+            return response
 
+        # map preserves original model order even when completions arrive out of order.
+        if prompt and prompt.strip() and models:
+            if parallel and len(models) > 1 and self.max_workers > 1:
+                with ThreadPoolExecutor(max_workers=min(self.max_workers,len(models))) as pool:
+                    responses = list(pool.map(evaluate, models))
+            else:
+                responses = list(map(evaluate, models))
+            errors = sum(bool(r.error) for r in responses)
             if blind:
-                blind_counter += 1
-                r.blind_id = f"Model-{chr(64 + blind_counter)}"
-                self._blind_map[r.blind_id] = model
-
-            responses.append(r)
+                for index, response in enumerate(responses):
+                    response.blind_id = f"Model-{chr(65+index)}"
+                self._blind_map = {r.blind_id: r.model for r in responses}
 
         # 评分
         _score_responses(responses, self._weights)
