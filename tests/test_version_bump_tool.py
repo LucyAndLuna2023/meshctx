@@ -53,4 +53,4 @@ def test_functional_residue_still_exits_1(tmp_path):
         "src/live.py": "VERSION_FALLBACK = '3.133.2'  # 功能串\n",
     })
     assert r.returncode == 1, "功能性残留未被拦截"
-    assert "src/live.py" in r.stdout
+    assert "src/live.py" in r.stdout.replace(chr(92), "/")

@@ -14,6 +14,7 @@ from src.main import app  # noqa: E402
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))  # get_data_dir 硬编码 Path.home() → HOME 是唯一隔离点
     monkeypatch.setenv("MESHCTX_HOME", str(tmp_path))
     # registry 热刷新隔离

@@ -18,11 +18,11 @@ def _run_flatten(script, install_dir, version=VERSION):
     block = _flatten_block(script_text)
     driver = f'''
 VERSION="{version}"
-INSTALL_DIR="{install_dir}"
+INSTALL_DIR="{pathlib.Path(install_dir).as_posix()}"
 RED=""; GREEN=""; YELLOW=""; CYAN=""; NC=""
 {block}
 '''
-    return subprocess.run(["bash", "-c", driver], capture_output=True, text=True, timeout=120)
+    return subprocess.run([shutil.which("bash") or "bash", "-c", driver], capture_output=True, text=True, timeout=120)
 
 
 def _mk_candidate(install, dirname, version):
@@ -177,7 +177,7 @@ def test_restore_after_mid_merge_error(tmp_path, script, monkeypatch):
     (tmp_path / "sitecustomize.py").write_text(
         "import os\nreal = os.replace\n"
         "def replace(a,b):\n"
-        "    if '/new/src/main.py' in str(a): raise OSError('injected failure')\n"
+        "    if '/new/src/main.py' in str(a).replace(chr(92), '/'): raise OSError('injected failure')\n"
         "    return real(a,b)\n"
         "os.replace = replace\n")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))

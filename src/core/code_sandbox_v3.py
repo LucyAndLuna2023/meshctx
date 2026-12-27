@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -207,7 +208,7 @@ class CodeSandboxV3:
                        risk_level: SandboxRiskLevel = SandboxRiskLevel.LOW) -> CodeSandboxResult:
         try:
             result = subprocess.run(
-                ["bash", "-c", code],
+                [shutil.which("bash") or "bash", "-c", code],
                 capture_output=True, text=True, timeout=timeout,
             )
             output, truncated = self._truncate(result.stdout)

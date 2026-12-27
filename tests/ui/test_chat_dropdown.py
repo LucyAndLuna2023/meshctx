@@ -74,7 +74,7 @@ def test_dropdown_keyboard_enter_selects(chat_page):
     chat_page.keyboard.press("Enter")
     chat_page.wait_for_timeout(150)
     menu = chat_page.locator("#modelMenu")
-    assert not menu.get_attribute("hidden"), "Enter 未打开菜单"
+    assert menu.is_visible(), "Enter 未打开菜单"
     assert chat_page.evaluate("document.activeElement && document.activeElement.id") == "modelMenu", \
         "焦点未进入 listbox (P2 焦点管理)"
     # 两次 ArrowDown: kbd -1→0(alpha)→1(beta), 真实选择"下一项"
@@ -82,7 +82,7 @@ def test_dropdown_keyboard_enter_selects(chat_page):
     chat_page.keyboard.press("ArrowDown")
     chat_page.keyboard.press("Enter")
     chat_page.wait_for_timeout(300)
-    assert menu.get_attribute("hidden"), "选择后菜单未关闭"
+    assert menu.is_hidden(), "选择后菜单未关闭"
     assert chat_page.locator("#modelSelect").input_value() == "beta:two", \
         "两次 ArrowDown + Enter 未选中下一项 beta:two"
     # 焦点回到 button
@@ -94,7 +94,7 @@ def test_dropdown_keyboard_enter_selects(chat_page):
     chat_page.wait_for_timeout(100)
     chat_page.keyboard.press("Escape")
     chat_page.wait_for_timeout(100)
-    assert menu.get_attribute("hidden"), "ESC 未关闭菜单"
+    assert menu.is_hidden(), "ESC 未关闭菜单"
 
 
 def test_hidden_select_is_state_store(chat_page):

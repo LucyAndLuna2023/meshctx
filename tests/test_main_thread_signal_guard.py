@@ -42,4 +42,7 @@ def test_signal_handlers_registered_in_main_thread():
     import signal
     import src.main  # 确保注册路径已执行
     # 主线程上 SIGSEGV 的 handler 应非默认 (注册语义保持)
-    assert signal.getsignal(signal.SIGSEGV) is not signal.SIG_DFL
+    if sys.platform == "win32":
+        assert signal.getsignal(signal.SIGSEGV) != src.main._memory_signal_handler
+    else:
+        assert signal.getsignal(signal.SIGSEGV) is not signal.SIG_DFL

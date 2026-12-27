@@ -10,6 +10,7 @@
 """
 import pytest
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -63,7 +64,7 @@ class TestInstallScript:
         改为 cwd=PROJECT + 相对路径, 双平台均正确。
         """
         result = subprocess.run(
-            ["bash", "-n", "install.sh"],
+            [shutil.which("bash") or "bash", "-n", "install.sh"],
             capture_output=True, text=True, timeout=10,
             cwd=str(PROJECT),
         )

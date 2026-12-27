@@ -22,26 +22,24 @@ def test_page_title(page, server_url: str):
 def test_nav_links_present(page, server_url: str):
     """Navigation bar should contain key links."""
     page.goto(f"{server_url}/ui/")
-    nav = page.locator(".nav, nav, .header")
-
-    # Check for expected nav link texts
-    expected_links = ["仪表板", "项目", "记忆", "Chat", "Setup"]
-    for link_text in expected_links:
-        link = nav.get_by_text(link_text, exact=False)
-        assert link.count() > 0, f"Nav link '{link_text}' not found"
+    for href in ("/ui/chat", "/ui/setup"):
+        link = page.locator(f'.nav a[href="{href}"]')
+        assert link.is_visible() and link.inner_text().strip()
+    for tab in ("projects", "system"):
+        assert page.locator("#tab-" + tab).is_visible()
+    assert page.locator('a[href="/ui/projects"]').first.is_visible()
 
 
 @pytest.mark.ui
 def test_nav_links_clickable(page, server_url: str):
-    """Clicking nav links navigates to expected pages."""
+    """Exercise both dashboard tabs and the project list link."""
     page.goto(f"{server_url}/ui/")
-
-    # Try clicking "项目" (Projects) link
-    projects_link = page.get_by_text("项目", exact=False).first
-    if projects_link.is_visible():
-        projects_link.click()
-        page.wait_for_load_state("networkidle")
-        assert "/ui/projects" in page.url, f"URL doesn't contain /ui/projects: {page.url}"
+    for tab in ("system", "projects"):
+        page.locator("#tab-" + tab).click()
+        page.wait_for_url("**/#tab=" + tab)
+        assert page.locator("#panel-" + tab).is_visible()
+    page.locator('a[href="/ui/projects"]').first.click()
+    page.wait_for_url("**/ui/projects")
 
 
 @pytest.mark.ui

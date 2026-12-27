@@ -104,18 +104,15 @@ def _save(card: Dict[str, Any]) -> None:
 
 def _locked_update(tid: str, mutator) -> Dict[str, Any]:
     """v3.135.2: 读-改-写全程持锁 — flock 只包写不够 (002codex 并发丢轮次实证 2/10)."""
-    import fcntl
-    _valid_id(tid) or (_ for _ in ()).throw(ValueError(f"非法任务 id: {tid}"))
-    lock = _tasks_dir() / f".{tid}.lock"
-    with open(lock, "w", encoding="utf-8") as lf:  # v3.129 编码铁律: text-mode open 必带 encoding
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-        try:
-            card = get_card(tid)
-            mutator(card)
-            _save(card)
-            return card
-        finally:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    from .local_store import write_lock
+    if not _valid_id(tid):
+        raise ValueError(f"非法任务 id: {tid}")
+    # write_lock appends ".lock", preserving the original POSIX lock name.
+    with write_lock(_tasks_dir() / f".{tid}"):
+        card = get_card(tid)
+        mutator(card)
+        _save(card)
+        return card
 
 
 def list_cards(status: Optional[str] = None, owner: Optional[str] = None) -> List[Dict[str, Any]]:

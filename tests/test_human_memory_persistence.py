@@ -11,6 +11,7 @@ from src.core.human_memory import HumanLikeMemory, get_human_memory, EmotionInte
 
 @pytest.fixture()
 def sandbox_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     # 单例可能已被其他测试创建 — 重置并隔离
     import src.core.human_memory as hm

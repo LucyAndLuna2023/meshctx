@@ -24,9 +24,12 @@ def server_url(tmp_path_factory):
         env.pop(key, None)
     client = build_opener(ProxyHandler({}))
     with (root / "uvicorn.log").open("wb") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "src.main:app",
-                                 "--host", "127.0.0.1", "--port", str(port),
-                                 "--lifespan", "off"], env=env, stdout=log, stderr=log)
+        # A complete locale sweep makes thousands of calls from one IP.
+        # Override only this isolated test process, never production limits.
+        launch = ("import uvicorn,src.main as m; m.RATE_MAX=50000; "
+                  "uvicorn.run(m.app,host='127.0.0.1',port=%d,lifespan='off')" % port)
+        proc = subprocess.Popen([sys.executable, "-c", launch],
+                                 env=env, stdout=log, stderr=log)
         try:
             for _ in range(300):
                 if proc.poll() is not None:

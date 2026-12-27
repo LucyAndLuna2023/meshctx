@@ -4,6 +4,7 @@
 行为级: 真实执行 install.sh 的 MESHCTX_PREFLIGHT_ONLY 钩子 + 真实端口监听, 非字符串断言。
 """
 import socket
+import shutil
 import subprocess
 import pytest
 
@@ -19,19 +20,22 @@ def _free_port():
 def _meshctx_health_body():
     return b'{"service": "meshctx", "status": "healthy", "version": "3.137.2-test"}' 
 
+import os
 SCRIPT = "install.sh"
 
 
 def _bash_n():
-    r = subprocess.run(["bash", "-n", SCRIPT], capture_output=True, text=True)
+    r = subprocess.run([shutil.which("bash") or "bash", "-n", SCRIPT], capture_output=True, text=True)
     assert r.returncode == 0, f"install.sh 语法错误: {r.stderr[:200]}"
 
 
 def _run_preflight(env=None):
     e = {"MESHCTX_PREFLIGHT_ONLY": "1", "PATH": "/usr/bin:/bin:/usr/local/bin"}
+    if os.name == "nt":
+        e = dict(os.environ, MESHCTX_PREFLIGHT_ONLY="1")
     if env:
         e.update(env)
-    return subprocess.run(["bash", SCRIPT], capture_output=True, text=True,
+    return subprocess.run([shutil.which("bash") or "bash", SCRIPT], capture_output=True, text=True,
                           timeout=120, env=e)
 
 
@@ -125,7 +129,7 @@ def test_preflight_spoofed_version_is_foreign():
 def test_preflight_validates_replacement_port():
     """交互替代端口校验函数: 99999/已占用/非数字 必须拒; 空闲可 bind 端口必须过。"""
     helper = subprocess.run(
-        ["bash", "-c",
+        [shutil.which("bash") or "bash", "-c",
          "sed -n '/^port_occupied()/,/^# 预检执行/p' " + SCRIPT +
          " | head -n -1; validate_replacement_port() { return 9; }"],
         capture_output=True, text=True)
@@ -146,7 +150,7 @@ def test_preflight_validates_replacement_port():
     ]
     for val, want in cases:
         r = subprocess.run(
-            ["bash", "-c", funcs + f"\nvalidate_replacement_port {val}"],
+            [shutil.which("bash") or "bash", "-c", funcs + f"\nvalidate_replacement_port {val}"],
             capture_output=True, text=True, timeout=30)
         got = 0 if r.returncode == 0 else 1
         assert got == want, f"validate_replacement_port {val}: want {want} got {got} ({r.stdout}{r.stderr})"

@@ -37,6 +37,7 @@ def test_plain_chat_does_not_trigger():
 
 def test_save_memory_roundtrip(tmp_path, monkeypatch):
     """_save_memory 落盘往返 (HOME 沙盒) — 跨会话记忆的物理基础."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     _save_memory("XK7-DELTA window 03:00 UTC Friday")
     from pathlib import Path

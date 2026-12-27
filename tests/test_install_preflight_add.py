@@ -4,6 +4,7 @@ import time
 """v3.137.5 归属判据守门: INSTALL_DIR 前缀匹配 — foreign 同名/cwd 含 meshctx 子串必须存活。"""
 import os
 import signal
+import shutil
 import subprocess
 import time
 import pytest
@@ -29,6 +30,7 @@ def _spawn_decoy(cwd, argv0):
         cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="exec -a requires POSIX process arguments")
 @pytest.mark.parametrize("cwd_name", ["meshctx-foreign-owned-probe", "jason"])
 def test_foreign_decoy_survives_preflight(tmp_path, cwd_name):
     """codex live probe 复刻: cwd 含 meshctx 子串/任意目录的 foreign 进程必须幸存。"""
@@ -40,7 +42,7 @@ def test_foreign_decoy_survives_preflight(tmp_path, cwd_name):
     env = dict(os.environ, MESHCTX_PREFLIGHT_ONLY="1", MESHCTX_PORT=str(port))
     try:
         assert decoy.poll() is None
-        r = subprocess.run(["bash", SCRIPT], capture_output=True, text=True,
+        r = subprocess.run([shutil.which("bash") or "bash", SCRIPT], capture_output=True, text=True,
                            timeout=120, env=env)
         assert r.returncode == 0, f"空闲端口预检应通过: {r.stdout[-300:]}"
         time.sleep(0.3)
@@ -52,6 +54,7 @@ def test_foreign_decoy_survives_preflight(tmp_path, cwd_name):
             pass
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/cwd"), reason="Linux installer uses /proc/PID/cwd")
 def test_owned_decoy_killed_by_preflight(tmp_path):
     """cwd 在安装目录 (~/.meshctx) 之下的进程 → 应被归属校验命中并终止。"""
     owned_dir = tmp_path / ".meshctx" / "fakeinstall"  # INSTALL_DIR=$HOME/.meshctx 之下
@@ -63,7 +66,7 @@ def test_owned_decoy_killed_by_preflight(tmp_path):
                HOME=str(tmp_path))
     try:
         assert decoy.poll() is None
-        r = subprocess.run(["bash", SCRIPT], capture_output=True, text=True,
+        r = subprocess.run([shutil.which("bash") or "bash", SCRIPT], capture_output=True, text=True,
                            timeout=120, env=env)
         for _ in range(20):
             if decoy.poll() is not None:
@@ -90,7 +93,7 @@ def test_persisted_nonnumeric_port_fails(tmp_path):
     env["MESHCTX_PREFLIGHT_ONLY"] = "1"
     env["HOME"] = str(tmp_path)
     try:
-        r = subprocess.run(["bash", SCRIPT], capture_output=True, text=True,
+        r = subprocess.run([shutil.which("bash") or "bash", SCRIPT], capture_output=True, text=True,
                            timeout=120, env=env)
         assert r.returncode != 0, "persisted 非数字端口必须受控报错"
         combined = r.stdout + r.stderr
