@@ -94,3 +94,17 @@ class TestMemoryEngine:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_storage_order_when_clocks_tie(tmp_path,monkeypatch):
+    from datetime import datetime
+    from src.cross_platform_engine import CrossPlatformStorage
+    storage = CrossPlatformStorage(str(tmp_path))
+    monkeypatch.setattr("time.time_ns",lambda:42)
+    for key in ["z","y","a"]:
+        storage.save_message(Message(id=key, conversation_id="c",role="user",content=key,
+                                     timestamp=datetime(2026,1,1),metadata={}))
+    storage.invalidate_index("messages")
+    messages=CrossPlatformStorage(str(tmp_path)).get_messages("c")
+    assert [m.id for m in messages]==["z","y","a"]
+    assert all("_storage_order" not in m.model_dump() for m in messages)

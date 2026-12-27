@@ -1610,6 +1610,10 @@ _TEMPLATES["desktop.html"] = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>meshctx Desktop</title>
+<script>
+window.__i18n = {{ __i18n_json | safe }};
+window.__t = key => window.__i18n[key] || key;
+</script>
 <style>
 :root {
   --bg: #0d1117; --surface: #161b22; --border: #30363d;
@@ -2899,21 +2903,32 @@ function renderHistory(){
       el.innerHTML = window.__t('<div style="color:var(--muted);text-align:center;padding:20px;">暂无存档会话<br><span style="font-size:11px;">Chat对话完成后自动存档</span></div>');
       return;
     }
-    var html = '';
+    el.replaceChildren();
     d.sessions.forEach(function(s){
-      var date = s.created_at ? new Date(s.created_at*1000).toLocaleDateString('zh-CN') : '';
-      var preview = (s.first_message||'').substring(0,60);
-      var color = s.last_role === 'assistant' ? '#38bdf8' : '#94a3b8';
-      html += '<div class="history-item" onclick="viewSession(''+s.id+'')" style="background:#1e293b;border-radius:8px;padding:10px;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background=\'#334155\'" onmouseout="this.style.background=\'#1e293b\'">';
-      html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">';
-      html += '<span style="color:'+color+';font-size:13px;font-weight:600;">'+preview+'</span>';
-      html += '<span style="color:var(--muted);font-size:10px;">'+s.message_count+'条 · '+date+'</span>';
-      html += '</div>';
-      html += '<div style="color:var(--muted);font-size:11px;">'+(s.last_content||'').substring(0,80)+'</div>';
-      html += '<div style="color:#6366f1;font-size:10px;margin-top:3px;">🤖 '+(s.model||'默认')+'</div>';
-      html += '</div>';
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'history-item';
+      item.style.cssText = 'width:100%;text-align:start;background:#1e293b;border:0;border-radius:8px;padding:10px;cursor:pointer;';
+      item.onclick = function(){ viewSession(s.id); };
+      const header = document.createElement('div');
+      header.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin-bottom:4px;';
+      const title = document.createElement('strong');
+      title.style.color = s.last_role === 'assistant' ? '#38bdf8' : '#94a3b8';
+      title.textContent = String(s.first_message || '').slice(0,60);
+      const count = document.createElement('small');
+      count.style.color = '#94a3b8';
+      count.textContent = String(s.message_count) + ' · ' +
+          (s.created_at ? new Date(s.created_at*1000).toLocaleDateString(document.documentElement.lang || undefined) : '');
+      header.append(title, count);
+      const preview = document.createElement('div');
+      preview.style.color = '#94a3b8';
+      preview.textContent = String(s.last_content || '').slice(0,80);
+      const model = document.createElement('small');
+      model.style.color = '#a5b4fc';
+      model.textContent = s.model ? '🤖 ' + s.model : '';
+      item.append(header, preview, model);
+      el.appendChild(item);
     });
-    el.innerHTML = html;
   }).catch(function(e){
     var el = document.getElementById('historySessions');
     if(el) el.innerHTML = window.__t('<div style="color:#fca5a5;">加载失败: ')+e.message+'</div>';
@@ -2921,16 +2936,17 @@ function renderHistory(){
 }
 
 function viewSession(sid){
-  fetch('/api/sessions/archive/'+sid).then(function(r){return r.json();}).then(function(d){
+  fetch('/api/sessions/archive/'+encodeURIComponent(sid)).then(function(r){return r.json();}).then(function(d){
     var html = '<div style="background:#0f172a;border-radius:12px;padding:16px;max-width:800px;margin:0 auto;">';
     html += '<h3 style="color:#38bdf8;margin-bottom:12px;">📜 会话详情 ('+d.count+'条消息)</h3>';
     d.messages.forEach(function(m){
       var role = m.role === 'user' ? '👤 You' : '🤖 AI';
       var bg = m.role === 'user' ? '#1e293b' : '#312e81';
-      var content = (m.content||'').substring(0,300);
+      var content = document.createElement('span');
+      content.textContent = String(m.content||'').slice(0,300);
       html += '<div style="background:'+bg+';border-radius:8px;padding:10px;margin:6px 0;font-size:12px;">';
-      html += '<strong style="color:'+(m.role===\'user\'?\'#e2e8f0\':\'#a5b4fc\')+';margin-bottom:4px;display:block;">'+role+'</strong>';
-      html += '<div style="color:#cbd5e1;">'+content+'</div>';
+      html += '<strong style="color:'+(m.role==='user'?'#e2e8f0':'#a5b4fc')+';margin-bottom:4px;display:block;">'+role+'</strong>';
+      html += '<div style="color:#cbd5e1;">'+content.innerHTML+'</div>';
       html += '</div>';
     });
     html += '<button onclick="document.getElementById(\'sessionDetail\').innerHTML=\'\'" style="margin-top:10px;background:#334155;color:#e2e8f0;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;">关闭</button>';    html += '</div>';
@@ -3063,8 +3079,6 @@ function createMeshctxMd(){
     var el = document.getElementById('meshctxMdStatus');
     el.innerHTML += window.__t('<br><span style="color:#22c55e;">✅ 模板已复制! 创建 .meshctx.md 后刷新</span>');
   });
-}
-  }).catch(function(e){ document.getElementById('meshctxMdStatus').innerHTML = window.__t('<span class=error-block>加载失败</span>'); });
 }
 
 // ═══ v1.5.16 会话历史 ═══

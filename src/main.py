@@ -877,10 +877,13 @@ async def security_headers_middleware(request: Request, call_next):
     """Add standard security headers to all responses"""
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    # Only the desktop's same-origin chat frame may be embedded.
+    response.headers["X-Frame-Options"] = "SAMEORIGIN" if request.url.path == "/ui/chat" else "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    mic = "(self)" if request.url.path == "/ui/assist" and request.url.hostname in (
+        "localhost", "127.0.0.1", "::1") else "()"
+    response.headers["Permissions-Policy"] = f"camera=(), microphone={mic}, geolocation=()"
     return response
 
 # ── Rate Limiting Middleware (v3.115.16 统一版) ──────────────

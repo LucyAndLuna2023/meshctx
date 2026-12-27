@@ -42,7 +42,20 @@ class CrossPlatformStorage:
         )
 
     def save_message(self, message):
-        self._save_entity("messages", message.id, message.model_dump())
+        # Coarse Windows clocks can assign the same datetime to consecutive turns.
+        # Persist the commit order separately, without changing timestamps or wire data.
+        from .local_store import write_json, write_lock
+        import time
+        folder = self.base_path / "messages"
+        counter = folder / ".sequence"
+        with write_lock(counter):
+            previous = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+            order = max(time.time_ns(),previous + 1)
+            write_json(counter, order)
+            record = message.model_dump(mode="json")
+            record["_storage_order"] = order
+            write_json(folder / f"{message.id}.json",record)
+            self.invalidate_index("messages")
 
     def save_memory(self, memory):
         from .local_store import write_json, write_lock
@@ -73,7 +86,7 @@ class CrossPlatformStorage:
         + 逐文件 json.load — 项目列表页 29 万次 json.load / 17s。改为索引缓存。
         """
         messages = self._load_indexed("messages", "conversation_id", conversation_id)
-        messages.sort(key=lambda x: x.timestamp)
+        messages.sort(key=lambda x: (x.timestamp, x._storage_order, x.id))
         return messages[-limit:]
 
     def get_project_memories(self, project_id: str) -> list:
@@ -126,6 +139,8 @@ class CrossPlatformStorage:
                     with open(p, "r", encoding="utf-8") as f:
                         data = json.load(f)
                     obj = Model(**data)
+                    if entity_type == "messages":
+                        obj._storage_order = int(data.get("_storage_order", 0))
                     k = str(data.get(key_field, ""))
                     new_cache.setdefault(k, []).append(obj)
                 except Exception:

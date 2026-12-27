@@ -285,10 +285,17 @@ var url=document.getElementById('urlInput').value.trim();
 var info=document.getElementById('parsedInfo');
 if(!url){info.style.display='none';return}
 info.style.display='block';
-if(url.includes('github.com')){
-  var m=url.match(/github\\.com\\/([^\\/]+)\\/([^\\/]+)/);
-  if(m){info.innerHTML=window.__t('🔍 检测到 GitHub 仓库: <b>')+m[1]+'/'+m[2]+window.__t('</b> — 将自动克隆并安装');return}
-}
+try {
+  const source = new URL(url);
+  const parts = source.pathname.split('/').filter(Boolean);
+  if(source.hostname === 'github.com' && parts.length >= 2){
+    const repo = document.createElement('b');
+    repo.textContent = parts.slice(0,2).join('/');
+    info.replaceChildren(window.__t('🔍 检测到 GitHub 仓库: <b>').replace('<b>',''),
+                         repo, window.__t('</b> — 将自动克隆并安装').replace('</b>',''));
+    return;
+  }
+} catch { /* Incomplete URL while typing. */ }
 if(url.endsWith('.zip')){info.innerHTML=window.__t('📦 检测到 ZIP 文件 — 将下载并解压安装');return}
 info.innerHTML=window.__t('🔗 将从该 URL 下载安装插件');
 }

@@ -3,7 +3,7 @@ meshctx 核心数据模型定义
 """
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 
 class Project(BaseModel):
@@ -29,6 +29,7 @@ class Conversation(BaseModel):
 
 class Message(BaseModel):
     """消息记录"""
+    _storage_order: int = PrivateAttr(default=0)
     id: str
     conversation_id: str
     role: str  # user, assistant, system
