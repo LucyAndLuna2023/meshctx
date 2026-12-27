@@ -20,6 +20,7 @@ data.extend((f'docs/{name}', 'docs') for name in
             ('auth.js', 'auth.css', 'legal-i18n.js', 'getting-started.html', 'profile.html'))
 a = Analysis([str(root / 'meshctx_desktop.py')], pathex=[str(root)],
              datas=[(str(root / src), dest) for src, dest in data],
+             hookspath=[str(root / "packaging/hooks")],
              hiddenimports=sorted(set(collect_submodules('src') + core + extra)))
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='meshctx-desktop', console=False)

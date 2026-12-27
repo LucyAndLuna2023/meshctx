@@ -42,7 +42,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements.txt -r packaging/requirements-phone.txt
           pip install pyinstaller pycryptodome pywebview
 
       - name: Install closed-source core (meshctx-core, optional)
@@ -117,6 +117,7 @@ jobs:
 
       - name: Verify PYZ contains full closed core (.app, 禁止 stub)
         run: |
+          python tools/check_phone_bundle.py build/meshctx-desktop
           TOC=build/meshctx-desktop/PYZ-00.toc
           test -f "$TOC" || { echo "FAIL: $TOC 不存在"; exit 1; }
           grep -q "src.core.desktop_tool" "$TOC" || { echo "FAIL: PYZ 缺 desktop_tool — 闭源核心未编译进包"; exit 1; }
@@ -152,7 +153,7 @@ jobs:
             --add-data "docs/legal-i18n.js:docs" \
             --add-data "docs/getting-started.html:docs" \
             --add-data "docs/profile.html:docs" \
-            --collect-submodules src \
+            --additional-hooks-dir packaging/hooks --collect-submodules src \
             --hidden-import src \
             --hidden-import src.core \
             --hidden-import src.main \
@@ -172,6 +173,7 @@ jobs:
 
       - name: Verify PYZ contains full closed core (CLI, 禁止 stub)
         run: |
+          python tools/check_phone_bundle.py build/meshctx
           TOC=build/meshctx/PYZ-00.toc
           test -f "$TOC" || { echo "FAIL: $TOC 不存在"; exit 1; }
           grep -q "src.core.desktop_tool" "$TOC" || { echo "FAIL: PYZ 缺 desktop_tool — 闭源核心未编译进包"; exit 1; }

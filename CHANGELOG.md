@@ -1,3 +1,10 @@
+## [v3.137.29] - 2026-12-28
+
+- Pair an Android device over private HTTPS, exchange messages, and review app launch or sharing requests on the phone. The listener and background delivery require explicit opt-in.
+- Share one picture for review or request a local text reply. Full desktop builds include the CPU reader. Automatic reading must be enabled for each connection.
+- Add live assistance with one-frame review, draft and file actions, plus regression tests for all 17 brain regions and 12 languages.
+- Keep the Android 0.3 preview and its checksum in the [companion release](https://github.com/LucyAndLuna2023/meshctx/releases/tag/android-0.3-preview).
+
 ## [v3.137.28] - 2026-12-26
 
 - Verify the full Linux archive, embedded core and required web files before stopping a service. Unavailable or damaged downloads leave the old installation in place. Restore the prior CLI if activation fails.

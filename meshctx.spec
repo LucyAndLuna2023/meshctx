@@ -108,7 +108,7 @@ a = Analysis(
         'cryptography',
         'cryptography.fernet',
     ],
-    hookspath=[],
+    hookspath=['packaging/hooks'],
     runtime_hooks=[],
     excludes=[
         'tkinter', 'matplotlib', 'pandas', 'scipy',

@@ -2,6 +2,8 @@
 
 手机可以与指定电脑互发文字、发送其他应用分享过来的文字草稿，并在手机上确认应用操作。电脑端沿用现有的企业微信、个人微信桥接、飞书与 Telegram 连接器。手机通道独立运行，不会自动读取、复制或转发这些平台的聊天记录。
 
+[下载 Android 0.3 预览版与校验文件](https://github.com/LucyAndLuna2023/meshctx/releases/tag/android-0.3-preview) · 建议使用 MeshCtx 3.137.29 或更新版本的电脑完整包。此 APK 使用本项目预览签名。已装同一签名的 0.2 可以覆盖更新。
+
 ## 使用
 
 1. 安装包含本分支变更的 MeshCtx 电脑端和手机 APK。请在电脑本机用 localhost 或 127.0.0.1 打开 MeshCtx，进入「手机互联」或访问 `/ui/mobile`。

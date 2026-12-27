@@ -88,8 +88,8 @@ a = Analysis(
         'numpy', 'aiofiles', 'packaging',
         'cryptography', 'cryptography.fernet',
     ],
-    hookspath=[],
-    excludes=['torch','tensorflow','sklearn','keras','onnxruntime','torchvision','torchaudio','xgboost','lightgbm','numba','cupy'],
+    hookspath=['packaging/hooks'],
+    excludes=['torch','tensorflow','sklearn','keras','torchvision','torchaudio','xgboost','lightgbm','numba','cupy'],
     cipher=block_cipher,
 )
 
@@ -104,8 +104,8 @@ if sys.platform == 'darwin':
         bundle_identifier='com.meshctx.desktop',
         info_plist={
             'NSHighResolutionCapable': 'True',
-            'CFBundleShortVersionString': '3.137.28',
-            'CFBundleVersion': '3.137.28',
+            'CFBundleShortVersionString': '3.137.29',
+            'CFBundleVersion': '3.137.29',
             'CFBundleLocalizations': ['en', 'zh', 'ja', 'ko', 'fr', 'de',
                                       'es', 'it', 'ar', 'ru', 'he'],
         }, version='version_info.txt')

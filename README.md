@@ -2,8 +2,10 @@
   <img src="docs/assets/logo.png" alt="MeshCtx" width="200">
   <h1 align="center">🧠 MeshCtx</h1>
   <h3 align="center">The agent that remembers you — fully local, fully offline, fully auditable.</h3>
-  <h3 align="center">本地优先 · 跨会话记忆 · 断网可用 · 可审计发布 · 17脑区认知架构 · 11 语言</h3>
+  <h3 align="center">本地优先 · 跨会话记忆 · 断网可用 · 可审计发布 · 17脑区认知架构 · 12 语言</h3>
 </p>
+
+[Android 0.3 preview · 手机安装与配对](mobile/README.md) · [APK & SHA-256](https://github.com/LucyAndLuna2023/meshctx/releases/tag/android-0.3-preview)
 
 <p align="center">
   <a href="LEGAL.md"><img src="https://img.shields.io/badge/license-AGPLv3+Commercial-blue"></a>

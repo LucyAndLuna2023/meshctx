@@ -31,7 +31,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements.txt -r packaging/requirements-phone.txt
           pip install pyinstaller pycryptodome pywebview
 
       - name: Install closed-source core (meshctx-core, optional)
@@ -159,6 +159,8 @@ jobs:
         run: |
           # workpath 默认取 spec 文件名: meshctx_desktop.spec → build\meshctx_desktop\
           # (macOS .app 是 CLI 参数构建 --name meshctx-desktop → build\meshctx-desktop, 两者不同)
+          python tools/check_phone_bundle.py build/meshctx_desktop
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $tocFile = 'build\meshctx_desktop\PYZ-00.toc'
           if (-not (Test-Path $tocFile)) { Write-Host "FAIL: $tocFile 不存在"; exit 1 }
           $toc = Get-Content $tocFile -Raw
@@ -174,6 +176,8 @@ jobs:
 
       - name: Verify PYZ contains full closed core (CLI, 禁止 stub)
         run: |
+          python tools/check_phone_bundle.py build/meshctx
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $tocFile = 'build\meshctx\PYZ-00.toc'
           if (-not (Test-Path $tocFile)) { Write-Host "FAIL: $tocFile 不存在"; exit 1 }
           $toc = Get-Content $tocFile -Raw
