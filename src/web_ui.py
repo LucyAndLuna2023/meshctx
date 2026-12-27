@@ -253,6 +253,7 @@ _TEMPLATES["base.html"] = r"""<!DOCTYPE html>
         <!-- 2026-08-25 004meshctx UI 精简 (模仿 DeepSeek Harness): 主导航只留核心功能,
              其他页面收纳到设置页的"高级功能"区, URL 保留不删功能 -->
         <a href="/ui/chat" class="{% if '/ui/chat' in request.url.path %}active{% endif %}">💬 {{ t("chat") }}</a>
+        <a href="/ui/mobile">{{ t('phone_title') }}</a>
         <a href="/ui/assist">{{ t('assist_title') }}</a>
         <a href="/ui/setup" class="{% if '/ui/setup' in request.url.path %}active{% endif %}">⚙️ {{ t("setup") }}</a>
     </div>
@@ -3861,6 +3862,14 @@ async def continuity_dashboard(request: Request):
     }, request)
 
 # ── Chat 页面 ───────────────────────────────────────────
+
+@router.get("/mobile", response_class=HTMLResponse)
+async def mobile_page(request: Request):
+    lang = i18n_get_lang(request)
+    labels = {key[6:]: text for key, text in i18n_translations[lang].items()
+              if key.startswith("phone_")}
+    return _render("mobile.html", {"languages": LANGUAGES, "labels": labels}, request)
+
 
 @router.get("/assist", response_class=HTMLResponse)
 async def assist_page(request: Request):

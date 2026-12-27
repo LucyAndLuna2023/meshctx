@@ -52,7 +52,8 @@ def server_url(tmp_path_factory):
                 proc.wait()
 
 
-@pytest.fixture(scope="session")
+# Release the sync Playwright event loop before non-UI tests call asyncio.run.
+@pytest.fixture(scope="package")
 def ui_browser():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as driver:

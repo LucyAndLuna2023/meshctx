@@ -1,0 +1,103 @@
+"""Browser and pinned TLS phone peer exercising the real desktop server."""
+import hashlib
+import json
+import socket
+import ssl
+
+import httpx
+import pytest
+from playwright.sync_api import expect
+
+from src.i18n import LANGUAGE_CODES, RTL_LANGUAGES, TRANSLATIONS
+
+pytestmark = pytest.mark.ui
+
+
+def open_page(page, server_url, lang):
+    page.context.add_cookies([dict(name="meshctx_lang", value=lang, url=server_url)])
+    assert page.goto(server_url + "/ui/mobile").status == 200
+    expect(page.locator("#status")).to_have_text(TRANSLATIONS[lang]["phone_closed"])
+
+
+@pytest.mark.parametrize("lang", LANGUAGE_CODES)
+def test_locale(page, server_url, lang):
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    open_page(page, server_url, lang)
+    strings = TRANSLATIONS[lang]
+    expect(page.locator("h1")).to_have_text(strings["phone_title"])
+    expect(page.locator("html")).to_have_attribute("lang", lang)
+    expect(page.locator("html")).to_have_attribute("dir", "rtl" if lang in RTL_LANGUAGES else "ltr")
+    assert page.locator("#locale option").count() == 12
+    assert page.locator("#action option").count() == 7
+    assert page.locator("#platform option").count() == 4
+    assert "phone_" not in page.locator("body").inner_text()
+    expect(page.locator("#send")).to_be_disabled()
+    page.set_viewport_size({"width": 360, "height": 740})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors
+
+
+def test_paired_conversation(page, server_url):
+    host = "127.0.0.1"
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
+    open_page(page, server_url, "zh")
+    page.fill("#host", host)
+    page.fill("#port", str(port))
+    page.click("#enable")
+    try:
+        page.click("#invite")
+        expect(page.locator("#qr")).to_be_visible()
+        expect(page.locator("#picture")).to_have_attribute("alt", "QR")
+        page.wait_for_function("document.getElementById('picture').naturalWidth > 200")
+        first = json.loads(page.input_value("#payload"))
+        with page.expect_response("**/api/mobile/cancel") as response:
+            page.click("#close")
+        assert response.value.status == 200
+        cert = ssl.get_server_certificate((host, port))
+        assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() == first["pin"]
+        with httpx.Client(base_url=f"https://{host}:{port}", trust_env=False,
+                          verify=ssl.create_default_context(cadata=cert)) as peer:
+            assert peer.post("/v1/pair", json={"code": first["code"], "name": "gone"}).status_code == 403
+            page.click("#invite")
+            expect(page.locator("#qr")).to_be_visible()
+            ticket = json.loads(page.input_value("#payload"))
+            resp = peer.post("/v1/pair", json={"code": ticket["code"], "name": "Phone <b>1</b>"})
+            assert resp.status_code == 200
+            peer.headers["Authorization"] = "Bearer " + resp.json()["token"]
+            expect(page.locator("#qr")).not_to_be_visible(timeout=10000)
+            expect(page.locator("#peer")).to_have_text("Phone <b>1</b>")
+            page.fill("#draft", "电脑发到手机")
+            page.click("#send")
+            expect(page.locator("#history")).to_contain_text("电脑发到手机")
+            msg = peer.post("/v1/sync", json={}).json()["messages"][0]
+            assert msg["text"] == "电脑发到手机"
+            body = {"after": msg["id"], "post": {"text": "<img src=x> مرحبا", "nonce": "a"*32}}
+            assert peer.post("/v1/sync", json=body).status_code == 200
+            expect(page.locator("#history")).to_contain_text("<img src=x> مرحبا", timeout=10000)
+            assert page.locator("#history img,#peer b").count() == 0
+            chat_requests = []
+            page.context.on("request", lambda req: chat_requests.append(req.url)
+                            if req.method == "POST" and "/api/chat" in req.url else None)
+            with page.expect_popup() as popup:
+                page.click(".handoff")
+            chat = popup.value
+            expect(chat.locator("#input")).to_have_value("<img src=x> مرحبا", timeout=13000)
+            assert not chat_requests
+            chat.close()
+            page.select_option("#action", "share")
+            page.select_option("#platform", "wecom")
+            page.fill("#draft", "需本人确认")
+            page.click("#send")
+            expect(page.locator("#history")).to_contain_text("需本人确认")
+            action = peer.post("/v1/sync", json={}).json()["messages"][-1]
+            assert action["action"] == "share_wecom"
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.click("#revoke")
+            expect(page.locator("#send")).to_be_disabled()
+            assert peer.post("/v1/sync", json={}).status_code == 401
+    finally:
+        page.click("#off")
+        expect(page.locator("#enable")).to_be_visible()

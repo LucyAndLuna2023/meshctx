@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="{{ __lang }}" dir="{{ 'rtl' if __lang in ('ar','he','fa') else 'ltr' }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{ t('phone_title') }} · MeshCtx</title>
+<link rel="stylesheet" href="/static/lib/mobile.css?v={{ version }}">
+<script id="strings" type="application/json">{{ labels|tojson }}</script>
+<script defer src="/static/lib/mobile.js?v={{ version }}"></script>
+</head>
+<body>
+<header><nav><a href="/ui/">◈ MeshCtx</a><h1>{{ t('phone_title') }}</h1>
+<select id="locale" aria-label="Language">{% for l in languages %}<option value="{{ l.code }}" {% if l.code == __lang %}selected{% endif %}>{{ l.native }}</option>{% endfor %}</select></nav></header>
+<main><aside>
+<h2><span id="dot"></span><span id="status">{{ t('phone_closed') }}</span></h2>
+<form id="start">
+<label for="host">{{ t('phone_host') }}</label>
+<div class="row"><input type="text" dir="ltr" id="host" list="hosts" placeholder="192.168.…" required autocomplete="off"><datalist id="hosts"></datalist><input id="port" aria-label="Port" type="number" dir="ltr" min="1024" max="65535" value="39443" required></div>
+<button class="primary" id="enable">{{ t('phone_enable') }}</button></form>
+<div id="connected" hidden><code dir="ltr" id="address"></code>
+<button id="invite" class="primary">{{ t('phone_pair') }}</button>
+<button id="off">{{ t('phone_disable') }}</button></div>
+<p id="alert" role="alert"></p>
+<h2>{{ t('phone_devices') }}</h2><div id="devices"></div>
+<p id="hint">{{ t('phone_pairHelp') }}</p>
+</aside>
+<section>
+<div class="head"><div><strong id="peer">{{ t('phone_waiting') }}</strong><small id="seen"></small></div><button id="revoke" hidden>{{ t('phone_revoke') }}</button></div>
+<div id="history" role="log" aria-live="polite"></div>
+<form id="compose"><fieldset disabled id="controls">
+<div class="row"><select id="action" aria-label="{{ t('phone_apps') }}"></select>
+<select id="platform" aria-label="{{ t('phone_apps') }}" hidden></select></div>
+<textarea dir="auto" id="draft" rows="3" maxlength="2000" placeholder="{{ t('phone_message') }}" aria-label="{{ t('phone_message') }}"></textarea>
+<footer><small id="note">{{ t('phone_review') }}</small><button class="primary" id="send">{{ t('phone_send') }}</button></footer>
+</fieldset></form>
+</section></main>
+<dialog id="qr"><h2>{{ t('phone_scan') }}</h2><img alt="QR" id="picture"><p>{{ t('phone_secret') }} <output id="seconds"></output></p>
+<details><summary>{{ t('phone_code') }}</summary><textarea dir="ltr" id="payload" readonly></textarea><button id="copy">{{ t('phone_copy') }}</button></details>
+<button id="close">{{ t('phone_close') }}</button></dialog>
+</body></html>

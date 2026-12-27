@@ -228,7 +228,12 @@ async def lifespan(app: FastAPI):
     """Keep the service's address-space limit local to its lifetime."""
     with _service_memory_limit():
         async with _run_services(app):
-            yield
+            try:
+                yield
+            finally:
+                hub = getattr(app.state, "mobile_hub", None)
+                if hub is not None:
+                    hub.stop()
 
 
 @asynccontextmanager
@@ -1136,6 +1141,8 @@ from src.live_assist import router as live_assist_router
 app.include_router(live_assist_router)
 from src.live_assist import speech_router
 app.include_router(speech_router)
+from .mobile_channel import router as mobile_router
+app.include_router(mobile_router)
 
 # ─── Crews / 智能体库 / Tuning Web UI（对标 hermes-studio / penguin-harness）──
 from .web_crews import router as web_crews_router
@@ -6830,6 +6837,9 @@ async def gateway_send_message(platform: str, req: Request):
     except Exception:
         logger.debug(f"api error", exc_info=True)
         raise HTTPException(400)
+    if platform == "meshctx":
+        from .mobile_channel import require_local
+        require_local(req)
     channel = body.get("channel", "")
     text = body.get("text", "")
     if not channel or not text:
@@ -6849,6 +6859,9 @@ async def gateway_broadcast(req: Request):
         raise HTTPException(400)
     text = body.get("text", "")
     platforms = body.get("platforms", None)
+    if isinstance(platforms, dict) and "meshctx" in platforms:
+        from .mobile_channel import require_local
+        require_local(req)
     if not text:
         raise HTTPException(400, "text required")
     from src.core.gateway_connectors import get_gateway

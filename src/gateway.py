@@ -835,12 +835,14 @@ class GatewayPlugin(Plugin):
         chat_id = data.get("chat_id", "")
         text = data.get("text", "")
 
-        connector = self._connectors.get(platform)
-        if connector:
-            await connector.send_message(chat_id, text)
+        if platform == "meshctx" or platform in self._connectors:
+            return await self.send(platform, chat_id, text)
 
     async def send(self, platform: str, chat_id: str, text: str):
         """手动发送消息到指定平台"""
+        if platform == "meshctx":
+            from .core.gateway_connectors import get_gateway
+            return await get_gateway().send_to_platform(platform, chat_id, text)
         connector = self._connectors.get(platform)
         if connector:
             await connector.send_message(chat_id, text)
