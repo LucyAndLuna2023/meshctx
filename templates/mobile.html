@@ -37,4 +37,22 @@
 <dialog id="qr"><h2>{{ t('phone_scan') }}</h2><img alt="QR" id="picture"><p>{{ t('phone_secret') }} <output id="seconds"></output></p>
 <details><summary>{{ t('phone_code') }}</summary><textarea dir="ltr" id="payload" readonly></textarea><button id="copy">{{ t('phone_copy') }}</button></details>
 <button id="close">{{ t('phone_close') }}</button></dialog>
+<dialog id="response" aria-labelledby="forPhone">
+<div class="row"><h2 id="forPhone"></h2><button id="dismiss">{{ t('phone_close') }}</button></div>
+<p id="question" dir="auto"></p>
+<div id="photoPane" hidden><img id="photo" alt="{{ t('phone_picture') }}" hidden>
+<div id="photoActions" class="row" hidden>
+<button id="read">{{ t('phone_read') }}</button><button id="erase">{{ t('phone_removePhoto') }}</button>
+</div></div>
+<div id="replyPane">
+<div class="row" id="models" hidden>
+<select id="model" aria-label="{{ t('phone_model') }}"></select>
+<button id="askModel">{{ t('phone_askModel') }}</button>
+</div>
+<p id="feedback" role="status"></p>
+<label for="answer">{{ t('phone_answer') }}</label>
+<textarea id="answer" dir="auto" maxlength="2000" rows="4"></textarea>
+<button id="reply" class="primary">{{ t('phone_sendAnswer') }}</button>
+</div>
+</dialog>
 </body></html>

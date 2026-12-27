@@ -49,3 +49,27 @@ dialog::backdrop{background:#041017cf}
 #picture{width:100%;max-width:305px;border-radius:12px}
 [hidden]{display:none!important}
 @media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}nav,main{padding:12px;gap:12px}nav{flex-wrap:wrap}nav select{max-width:105px}h1{font-size:16px}#history{max-height:50vh}aside,.head,#compose{padding:15px}.row{flex-wrap:wrap}#start .row{flex-wrap:nowrap}}
+#response{width:min(94vw,580px);text-align:start}
+#response .row{flex-wrap:wrap;justify-content:space-between}
+#response .row button{margin:0;width:auto}
+#response h2{margin:0;overflow-wrap:anywhere}
+#question{white-space:pre-wrap;overflow-wrap:anywhere}
+#photo{display:block;max-width:100%;max-height:36vh;margin:12px auto;border-radius:8px}
+#models{margin-top:16px}
+#models select{flex:1 1 160px}
+#feedback{color:var(--sea);min-height:1.5em;margin:6px 0;font-size:14px}
+#erase{color:#ffa9ac}
+#replyPane,#photoPane{min-width:0}
+#response #feedback:empty{display:none}
+#response #feedback:not(:empty){margin:8px 0}
+#response #reply{margin-top:0}
+#response #models{margin:0 0 14px}
+#response #photoActions{margin-bottom:14px;gap:6px}
+#response #photoActions button{font-size:14px}
+@media(min-width:850px){
+  #response[open]:has(#photoPane:not([hidden])){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(290px,1fr);column-gap:22px;width:min(95vw,1020px);padding:24px}
+  #response>.row,#question{grid-column:1/-1}
+  #photo{margin:0 auto 12px;max-height:55vh}
+  #response:has(#photoPane:not([hidden])) #answer{min-height:clamp(165px,32vh,340px)}
+  #response #photoActions{margin-bottom:0}
+}

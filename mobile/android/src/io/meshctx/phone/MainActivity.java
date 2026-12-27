@@ -19,7 +19,11 @@ public final class MainActivity extends Activity {
         LINE=0xff30505f,ACCENT=0xff14544f, RED=0xffffafb2;
     final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
-    final Runnable tick=this::synchronize;
+    PhoneSync sync;
+    CheckBox background;
+    Button askButton,photoButton;
+    int pickerEpoch;
+    String photoCaption;
     Link link;
     JSONObject session;
     TextView status;
@@ -34,6 +38,17 @@ public final class MainActivity extends Activity {
     static final String[][] LANGS={{"zh","中文"},{"en","English"},{"ja","日本語"},{"ko","한국어"},
         {"de","Deutsch"},{"fr","Français"},{"it","Italiano"},{"es","Español"},{"ru","Русский"},
         {"ar","العربية"},{"he","עברית"},{"fa","فارسی"}};
+
+    // Dialogs have their own windows, separate from the secure activity.
+    final class PrivateDialog extends AlertDialog.Builder {
+        PrivateDialog(){super(MainActivity.this);}
+        @Override public AlertDialog show(){
+            AlertDialog dialog=create();
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+            return dialog;
+        }
+    }
 
     String t(String key){return link.words.optString(key,key);}
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -79,10 +94,15 @@ public final class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         try{
             link=new Link(this);
-            session=link.restore();
+            sync=PhoneSync.get(this);
+            session=sync.session;
         } catch(Exception e){
             if(link==null){finish();return;}
-            notifyText("lost");
+            new PrivateDialog().setTitle(t("lost")).setMessage(t("remove")).setCancelable(false)
+                    .setPositiveButton(t("ok"),(d,i)->{
+                        try{link.clear();recreate();}catch(Exception ex){notifyText("error");finish();}
+                    }).setNegativeButton(t("cancel"),(d,i)->finish()).show();
+            return;
         }
         readShare(getIntent());
         build();
@@ -96,7 +116,7 @@ public final class MainActivity extends Activity {
             if(draft.length()==0)draft.setText(incoming);
             else {
                 EditText target=draft;
-                new AlertDialog.Builder(this).setTitle(t("message")).setMessage(incoming)
+                new PrivateDialog().setTitle(t("message")).setMessage(incoming)
                     .setPositiveButton(t("ok"),(d,i)->{if(target==draft)target.setText(incoming);})
                     .setNegativeButton(t("cancel"),null).show();
             }
@@ -111,7 +131,7 @@ public final class MainActivity extends Activity {
     void language(){
         String[] names=new String[LANGS.length];
         for(int i=0;i<names.length;i++)names[i]=LANGS[i][1];
-        new AlertDialog.Builder(this).setItems(names,(d,i)->{
+        new PrivateDialog().setItems(names,(d,i)->{
             link.prefs.edit().putString("locale",LANGS[i][0]).apply();
             if(draft!=null)shared=draft.getText().toString();
             try{link=new Link(this);build();}catch(Exception ex){notifyText("error");}
@@ -159,12 +179,34 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int req,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(req,permissions,grants);
+        if(req==46){
+            if(grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED && session!=null)
+                startBackground();
+            else {updateStatus();notifyText("unavailable");}
+            return;
+        }
         if(req==41 && grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)scan();
         else notifyText("unavailable");
     }
     @Override public void onActivityResult(int req,int result,Intent value){
         super.onActivityResult(req,result,value);
-        if(result!=RESULT_OK || value==null || session!=null)return;
+        if(result!=RESULT_OK || value==null)return;
+        if(req==45){
+            int expected=pickerEpoch;
+            if(session==null || expected!=epoch)return;
+            String question=photoCaption;
+            io.execute(()->{
+                try{
+                    SelectedPhoto photo=SelectedPhoto.read(this,value.getData());
+                    ui.post(()->{
+                        if(!isDestroyed() && !isFinishing() && expected==epoch && session!=null)
+                            confirmAsk(question,photo);
+                    });
+                }catch(Exception e){ui.post(()->notifyText("error"));}
+            });
+            return;
+        }
+        if(session!=null)return;
         if(req==42)checkPair(value.getStringExtra("qr"));
         if(req==43)io.execute(()->{
             try{
@@ -179,7 +221,7 @@ public final class MainActivity extends Activity {
             JSONObject addr=Link.parse(raw);
             String device=name.getText().toString().trim();
             if(device.isEmpty()){name.requestFocus();return;}
-            new AlertDialog.Builder(this).setTitle(t("pair")).setMessage(
+            new PrivateDialog().setTitle(t("pair")).setMessage(
                 addr.getString("host")+":"+addr.getInt("port")+"\n\n"+device+"\n"+t("secret"))
                 .setPositiveButton(t("ok"),(d,i)->connect(addr,device)).setNegativeButton(t("cancel"),null).show();
         }catch(Exception e){status.setText(t("error"));}
@@ -195,7 +237,7 @@ public final class MainActivity extends Activity {
                 ui.post(()->{
                     if(isDestroyed())return;
                     busy=false;
-                    try{link.save(addr);session=addr;code.setText("");epoch++;online=true;build();schedule(0);}
+                    try{code.setText("");sync.paired(addr);}
                     catch(Exception e){status.setText(t("error"));pair.setEnabled(true);}
                 });
             }catch(Exception e){ui.post(()->{busy=false;pair.setEnabled(true);status.setText(t("error"));});}
@@ -207,13 +249,34 @@ public final class MainActivity extends Activity {
         LinearLayout title=add(head,box(false),0,-2,1,0);
         line(title,label(t("pc")+" · "+session.optString("host"),16,FG,true),0);
         status=line(title,label("",13,DIM,false),2);
-        head.addView(button(t("revoke"),false,()->new AlertDialog.Builder(this)
+        head.addView(button(t("revoke"),false,()->new PrivateDialog()
             .setMessage(t("remove")).setNegativeButton(t("cancel"),null)
-            .setPositiveButton(t("ok"),(d,i)->forget(true)).show()));
-        scroll=add(root,new ScrollView(this),-1,0,1,12);
+            .setPositiveButton(t("ok"),(d,i)->sync.forget(true)).show()));
+        background=line(root,new CheckBox(this),2);
+        background.setText(t("background"));
+        background.setTextColor(DIM);
+        background.setOnClickListener(v->{
+            boolean enable=background.isChecked();
+            background.setChecked(sync.background());
+            if(enable){
+                if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        !=PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},46);
+                else startBackground();
+            }else stopService(new Intent(this,MessageService.class));
+        });
+        scroll=add(root,new ScrollView(this),-1,0,1,2);
         feed=box(false);scroll.addView(feed);
         draft=line(root,field(t("message"),2000),12);
         draft.setText(shared);shared="";
+        LinearLayout ai=line(root,box(true),8);
+        photoButton=add(ai,button(t("picture"),false,this::choosePhoto),0,-2,1,0);
+        add(ai,new View(this),dp(10),1,0,0);
+        askButton=add(ai,button(t("question"),false,()->{
+            String q=draft.getText().toString().trim();
+            if(q.isEmpty()){draft.requestFocus();return;}
+            confirmAsk(q,null);
+        }),0,-2,1,0);
         LinearLayout row=line(root,box(true),10);
         add(row,button(t("apps"),false,()->appPicker(draft.getText().toString().trim())),0,-2,1,0);
         add(row,new View(this),dp(10),1,0,0);
@@ -222,6 +285,12 @@ public final class MainActivity extends Activity {
     }
     void updateStatus(){
         if(session==null)return;
+        background.setChecked(sync.background());
+        boolean supported=session.optBoolean("questions");
+        askButton.setEnabled(supported);
+        photoButton.setEnabled(supported);
+        askButton.setAlpha(supported?1f:0.45f);
+        photoButton.setAlpha(supported?1f:0.45f);
         int count=session.optJSONArray("outbox").length();
         status.setText((online?"● ":"○ ")+t(online?"online":"offline")+
                 (count==0?"":" · "+t("queued")+" "+count));
@@ -244,7 +313,8 @@ public final class MainActivity extends Activity {
                 JSONObject m=source.optJSONObject(i);
                 boolean pending=source==queue,own=pending||"phone".equals(m.optString("sender"));
                 long id=m.optLong("id");
-                String action=m.optString("action",m.has("outcome")?"result":"message");
+                String action=m.optString("action",m.has("outcome")?"result":
+                        m.has("jpeg")?"picture":m.has("ask")?"question":"message");
                 String text=m.optString("text",m.optString("outcome"));
                 LinearLayout row=line(feed,box(true),8);
                 row.setGravity(own?Gravity.END:Gravity.START);
@@ -254,7 +324,10 @@ public final class MainActivity extends Activity {
                 bubble.setBackground(shape(own?ACCENT:CARD,own?ACCENT:LINE,14));
                 if(action.equals("result"))text="#"+m.optLong("reply_to")+" · "+t(text);
                 boolean task=!own && !action.equals("message") && !action.equals("result");
-                if(task)line(bubble,label(describe(action)+" · #"+id,14,SEA,true),0);
+                if(task || "picture".equals(action) || "question".equals(action))
+                    line(bubble,label(describe(action)+(pending?"":" · #"+id),14,SEA,true),0);
+                if("message".equals(action) && m.optLong("reply_to")>0)
+                    line(bubble,label(t("answer")+" · #"+m.optLong("reply_to"),14,SEA,true),0);
                 TextView textView=line(bubble,label(text,16,FG,false),0);
                 textView.setTextIsSelectable(true);
                 if(task && !handled.contains(id)){
@@ -285,13 +358,13 @@ public final class MainActivity extends Activity {
         ops.add("camera");
         String[] labels=new String[ops.size()];
         for(int i=0;i<labels.length;i++)labels[i]=describe(ops.get(i));
-        new AlertDialog.Builder(this).setTitle(t("apps")).setItems(labels,
+        new PrivateDialog().setTitle(t("apps")).setItems(labels,
             (dialog,index)->review(ops.get(index),text,null)).show();
     }
     void review(String action,String text,JSONObject task){
         int expected=epoch;
         if(task!=null && (!online || expired(task))){notifyText(online?"expired":"offline");return;}
-        new AlertDialog.Builder(this).setTitle(describe(action))
+        new PrivateDialog().setTitle(describe(action))
             .setMessage(text+"\n\n"+t("review"))
             .setPositiveButton(t("ok"),(d,i)->{
                 if(expected!=epoch || !visible)return;
@@ -314,78 +387,75 @@ public final class MainActivity extends Activity {
         try{enqueue(new JSONObject().put("text",text));draft.setText("");}
         catch(Exception e){notifyText("error");}
     }
-    void enqueue(JSONObject item) throws Exception {
-        JSONObject next=new JSONObject(session.toString());
-        JSONArray pending=next.getJSONArray("outbox");
-        if(pending.length()>=100)throw new IllegalStateException("outbox full");
-        pending.put(item.put("nonce",UUID.randomUUID().toString()));
-        link.save(next);
-        session=next;drawMessages();updateStatus();schedule(0);
-    }
-    void forget(boolean ask){
+    void enqueue(JSONObject item)throws Exception{sync.enqueue(item);}
+
+    void startBackground(){
         if(session==null)return;
-        JSONObject old=session;epoch++;session=null;shared="";online=false;busy=false;clockOffset=0;
-        ui.removeCallbacks(tick);
-        if(ask)io.execute(()->{
-            try{Link.call(old,false,new JSONObject().put("forget",true));}
-            catch(Exception e){ui.post(()->notifyText("offline"));}
-        });
-        try{link.clear();}catch(Exception e){notifyText("error");}
-        build();
-    }
-    void schedule(int delay){
-        ui.removeCallbacks(tick);
-        if(session!=null && visible)ui.postDelayed(tick,delay);
-    }
-    void synchronize(){
-        if(session==null || !visible || busy)return;
-        final int expected=epoch;
-        final JSONObject addr=session;
-        final JSONObject item=session.optJSONArray("outbox").optJSONObject(0);
-        busy=true;
-        io.execute(()->{
-            try {
-                JSONObject body=new JSONObject().put("after",addr.getLong("after"));
-                if(item!=null)body.put("post",item);
-                JSONObject reply=Link.call(addr,false,body);
-                ui.post(()->{
-                    if(isDestroyed() || expected!=epoch)return;
-                    busy=false;
-                    try {
-                        JSONObject next=new JSONObject(session.toString());
-                        JSONArray history=next.getJSONArray("history"),incoming=reply.getJSONArray("messages");
-                        if(item!=null && !reply.isNull("saved"))next.getJSONArray("outbox").remove(0);
-                        for(int n=0;n<incoming.length();n++){
-                            JSONObject m=incoming.getJSONObject(n);
-                            next.put("after",m.getLong("id"));history.put(m);
-                        }
-                        while(history.length()>120)history.remove(0);
-                        next.put("ttl",reply.getInt("action_ttl"));
-                        clockOffset=reply.getLong("now")-SystemClock.elapsedRealtime()/1000;
-                        online=true;
-                        if(incoming.length()>0 || item!=null){
-                            link.save(next);session=next;drawMessages();
-                        }
-                        updateStatus();
-                        schedule(next.getJSONArray("outbox").length()>0 || incoming.length()==100?120:2300);
-                    }catch(Exception e){online=false;updateStatus();schedule(4500);}
-                });
-            }catch(Exception e){
-                ui.post(()->{
-                    if(isDestroyed() || expected!=epoch)return;
-                    busy=false;online=false;
-                    if(e instanceof Link.Rejected){forget(false);notifyText("lost");return;}
-                    if(e instanceof Link.Conflict && item!=null){
-                        try{session.getJSONArray("outbox").remove(0);link.save(session);drawMessages();}
-                        catch(Exception ignored){/* display a retry warning below */}
-                        notifyText("error");
-                    }
-                    updateStatus();schedule(3600);
-                });
+        try{
+            if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
+                notifyText("unavailable");return;
             }
-        });
+            startForegroundService(new Intent(this,MessageService.class));
+        }catch(Exception e){notifyText("error");}
     }
-    @Override protected void onResume(){super.onResume();visible=true;schedule(0);}
-    @Override protected void onPause(){visible=false;online=false;ui.removeCallbacks(tick);super.onPause();}
+
+    void choosePhoto(){
+        pickerEpoch=epoch;
+        photoCaption=draft.getText().toString().trim();
+        try{
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true),45);
+        }catch(Exception ex){notifyText("unavailable");}
+    }
+
+    void confirmAsk(String caption,SelectedPhoto photo){
+        int expected=epoch;
+        String question=caption.isEmpty()?t("read"):caption;
+        LinearLayout content=box(false);
+        content.setPadding(dp(20),dp(10),dp(20),dp(10));
+        if(photo!=null){
+            ImageView frame=line(content,new ImageView(this),0);
+            frame.setAdjustViewBounds(true);frame.setMaxHeight(dp(215));
+            frame.setImageBitmap(photo.preview);
+        }
+        line(content,label(question,16,FG,false),12);
+        line(content,label(t("askHelp"),14,DIM,false),12);
+        ScrollView wrap=new ScrollView(this);
+        wrap.addView(content);
+        new PrivateDialog().setTitle(t(photo==null?"question":"picture")).setView(wrap)
+            .setNegativeButton(t("cancel"),null)
+            .setPositiveButton(t("send"),(d,i)->{
+                if(!visible || expected!=epoch || session==null)return;
+                try{
+                    JSONObject item=new JSONObject().put("ask",true).put("text",question);
+                    if(photo!=null)item.put("jpeg",photo.jpeg);
+                    enqueue(item);
+                    if(caption.equals(draft.getText().toString().trim()))draft.setText("");
+                }catch(Exception e){notifyText("error");}
+            }).show();
+    }
+
+    void onSyncChanged(boolean redraw){
+        JSONObject previous=session;
+        session=sync.session;
+        online=sync.online;clockOffset=sync.clockOffset;
+        if((previous==null)!=(session==null) || (previous!=null &&
+                !previous.optString("device").equals(session.optString("device")))){
+            epoch++;shared="";build();return;
+        }
+        if(session!=null){
+            if(redraw)drawMessages();
+            updateStatus();
+        }
+    }
+    @Override protected void onResume(){
+        super.onResume();visible=true;
+        if(sync!=null)sync.attach(this);
+    }
+    @Override protected void onPause(){
+        visible=false;online=false;
+        if(sync!=null)sync.detach(this);
+        super.onPause();
+    }
     @Override protected void onDestroy(){epoch++;io.shutdown();super.onDestroy();}
 }

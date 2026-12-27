@@ -206,3 +206,144 @@ async def test_gateway_agent_reply_targets_only_explicit_device(box, monkeypatch
     assert [m["text"] for m in box.state(b)["messages"]] == ["指定回复"]
     gw.remove_connector("meshctx")
     assert not await plugin.send("meshctx", b, "disabled")
+
+
+def test_background_wakes_on_send_revoke_and_shutdown(box):
+    import time
+    device, token = pair(box)
+    other, _ = pair(box, "Second")
+
+    def wait_ready():
+        for _ in range(200):
+            with box.lock:
+                if phone.digest(token) in box.waiters:
+                    return
+            time.sleep(.01)
+        pytest.fail("no long poll")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(box.sync, token, phone.Sync(wait=10))
+        wait_ready()
+        box.send(phone.Send(device=other, text="separate", nonce=nonce()))
+        assert not pending.done()
+        item = box.send(phone.Send(device=device, text="wake", nonce=nonce()))
+        assert [m["id"] for m in pending.result(3)["messages"]] == [item]
+        poll = phone.Sync(after=item, wait=10)
+        pending = pool.submit(box.sync, token, poll)
+        wait_ready()
+        box.revoke(device)
+        with pytest.raises(HTTPException) as exc:
+            pending.result(3)
+        assert exc.value.status_code == 401
+        device, token = pair(box)
+        pending = pool.submit(box.sync, token, phone.Sync(wait=10))
+        wait_ready()
+        box.shutdown()
+        assert not pending.result(3)["messages"]
+        assert not box.waiters
+
+
+def _photo(color="white"):
+    import io
+    import base64
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (160, 90), color).save(out, format="JPEG", exif=b"private-marker")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def test_question_and_photo_isolation_retention_and_retry(box, monkeypatch):
+    import base64
+    monkeypatch.setattr(phone, "IMAGE_HISTORY", 1)
+    device, token = pair(box)
+    other, token2 = pair(box, "Another")
+    task = phone.Question(nonce=nonce(), text="Read", jpeg=_photo(), ask=True)
+    data = phone.Sync(post=task)
+    saved = box.sync(token, data)
+    mid = saved["saved"]
+    assert box.sync(token, data)["saved"] == mid
+    assert saved["messages"][0]["action"] == "picture"
+    assert task.jpeg not in json.dumps(saved) and task.jpeg not in json.dumps(box.state(device))
+    look = phone.Inspect(device=device, message_id=mid, operation="preview")
+    assert b"private-marker" not in base64.b64decode(box.inspect(look)["jpeg"])
+    with pytest.raises(HTTPException):
+        box.inspect(look.model_copy(update={"device": other}))
+    assert box.sync(token2, phone.Sync())["messages"] == []
+    with pytest.raises(HTTPException) as exc:
+        box.sync(token, phone.Sync(post=task.model_copy(update={"jpeg": _photo("black")})))
+    assert exc.value.status_code == 409
+    monkeypatch.setattr(phone, "read_picture", lambda image: "read locally")
+    assert box.inspect(look.model_copy(update={"operation": "read"})) == {"text": "read locally"}
+    second = box.sync(token, phone.Sync(post=task.model_copy(update={"nonce": nonce()})))["saved"]
+    with pytest.raises(HTTPException):
+        box.inspect(look)
+    assert box.sync(token, data)["saved"] == mid
+    with pytest.raises(HTTPException):
+        box.inspect(look)  # Retrying must not resurrect a removed attachment.
+    look = look.model_copy(update={"message_id": second})
+    assert box.inspect(look.model_copy(update={"operation": "remove"})) == {"removed": True}
+    with pytest.raises(HTTPException):
+        box.inspect(look)
+    box.revoke(device)
+    with box.transaction() as db:
+        assert db.execute("SELECT COUNT(*) FROM pictures").fetchone()[0] == 0
+
+
+def test_single_reviewed_text_reply_per_request(box):
+    device, token = pair(box)
+    other, _ = pair(box, "Other")
+    msg = phone.Question(nonce=nonce(), text="How?", ask=True)
+    posted = box.sync(token, phone.Sync(post=msg))
+    assert posted["messages"][0]["action"] == "question"
+    answer = phone.Send(nonce=nonce(), text="Review this", device=device, reply_to=posted["saved"])
+    for changes in ({"device": other}, {"action": "dial"}):
+        with pytest.raises(HTTPException):
+            box.send(answer.model_copy(update=changes))
+    assert box.send(answer) == box.send(answer)
+    assert box.sync(token, phone.Sync())["messages"][-1]["reply_to"] == posted["saved"]
+    with pytest.raises(HTTPException):
+        box.send(answer.model_copy(update={"nonce": nonce()}))
+
+
+def test_invalid_photo_not_processed_before_auth(box, monkeypatch):
+    device, token = pair(box)
+    task = phone.Question(nonce=nonce(), text="read", ask=True, jpeg="abcd")
+    with pytest.raises(HTTPException) as exc:
+        box.sync(token, phone.Sync(post=task))
+    assert exc.value.status_code == 422
+    monkeypatch.setattr(phone, "picture", lambda data: pytest.fail("unexpected decode"))
+    with TestClient(phone.phone_app(box, phone.PhoneConnector(box))) as client:
+        assert client.post("/v1/sync", json={"post": task.model_dump()}).status_code == 401
+        assert client.post("/v1/sync", json={"post": {"jpeg": "Z"*31000}}).status_code == 401
+        assert client.post("/v1/sync", json={"post": {"jpeg": "Z"*500000}}).status_code == 400
+    assert not box.state(device)["messages"]
+
+
+def test_concurrent_phone_writers_dont_hold_up_snapshot_or_duplicate(box):
+    """Use one real SQLite database across all 10 authenticated sync workers."""
+    import threading
+    from src.mobile_channel import MAX_DEVICES
+    devices = [pair(box, f"Phone {i}") for i in range(MAX_DEVICES)]
+    start = threading.Barrier(len(devices))
+
+    def transmit(i):
+        device, token = devices[i]
+        start.wait(timeout=10)
+        after = 0
+        for index in range(4):
+            letter = phone.Letter(nonce=nonce(), text=f"p{i}-{index}")
+            task = phone.Sync(after=after, post=letter)
+            first = box.sync(token, task)
+            retry = box.sync(token, task)
+            assert first["saved"] == retry["saved"]
+            assert [m["text"] for m in first["messages"]] == [letter.text]
+            after = first["saved"]
+            assert box.state(device)["messages"][-1]["text"] == letter.text
+
+    with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+        list(pool.map(transmit, range(len(devices))))
+        with box.transaction() as db:
+            # WAL readers see the committed snapshot, never an uncommitted deletion.
+            db.execute("DELETE FROM messages")
+            assert len(pool.submit(box.state, devices[0][0]).result(timeout=3)["messages"]) == 4
+    assert not box.state(devices[0][0])["messages"]

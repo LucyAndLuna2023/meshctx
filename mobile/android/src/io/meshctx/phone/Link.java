@@ -126,20 +126,39 @@ final class Link {
         public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
     }
 
+    static final class Wait {
+        volatile boolean cancelled;
+        volatile HttpsURLConnection connection;
+        void cancel(){
+            cancelled=true;
+            HttpsURLConnection c=connection;
+            if(c!=null)c.disconnect();
+        }
+    }
+
     static JSONObject call(JSONObject endpoint, boolean pair, JSONObject body) throws Exception {
+        return call(endpoint,pair,body,null);
+    }
+    static JSONObject call(JSONObject endpoint, boolean pair, JSONObject body, Wait wait) throws Exception {
         URL url = new URL("https",endpoint.getString("host"),endpoint.getInt("port"),
                 pair?"/v1/pair":"/v1/sync");
         SSLContext context=SSLContext.getInstance("TLS");
         context.init(null,new TrustManager[]{new Pin(endpoint.getString("pin"))},null);
         HttpsURLConnection conn=(HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
         try {
+            if(wait!=null){
+                wait.connection=conn;
+                if(wait.cancelled)throw new InterruptedIOException();
+            }
             conn.setSSLSocketFactory(context.getSocketFactory());
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(5000);
-            conn.setReadTimeout(7000);
+            conn.setReadTimeout(7000+body.optInt("wait")*1000);
             conn.setUseCaches(false);
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type","application/json");
+            // A pinned TLS context is scoped to one exchange. Do not pool its idle socket.
+            conn.setRequestProperty("Connection","close");
             if(!pair) conn.setRequestProperty("Authorization","Bearer "+endpoint.getString("token"));
             byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
             conn.setDoOutput(true);
@@ -147,9 +166,9 @@ final class Link {
             try (OutputStream out=conn.getOutputStream()){out.write(bytes);}
             int code=conn.getResponseCode();
             if(code==401) throw new Rejected();
-            if(code==409) throw new Conflict();
+            if(code==409 || code==422 || code==413) throw new Conflict();
             if(code!=200) throw new IOException("HTTP "+code);
             return read(conn.getInputStream());
-        } finally {conn.disconnect();}
+        } finally {if(wait!=null)wait.connection=null;conn.disconnect();}
     }
 }

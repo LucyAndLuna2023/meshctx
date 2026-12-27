@@ -65,12 +65,123 @@
     }
     write();
   }
+  let review;
+  function closeReview() {
+    if (review) review.abort.abort();
+    review = null;
+    if ($("response").open) $("response").close();
+    $("photo").removeAttribute("src");
+    $("photo").hidden = $("photoActions").hidden = $("models").hidden = true;
+    $("answer").value = $("feedback").textContent = $("question").textContent = "";
+    $("model").replaceChildren();
+  }
+  function activeReview(r) {
+    return r && r===review && r.device===selected && $("response").open;
+  }
+  function updateReview() {
+    const r=review;
+    if (!r) return;
+    const hasAnswer=!!$("answer").value.trim();
+    $("read").disabled=r.busy || hasAnswer || !r.jpeg;
+    $("erase").disabled=r.busy || !r.jpeg;
+    $("askModel").disabled=r.busy || hasAnswer || !$("model").value;
+    $("model").disabled=r.busy;
+    $("answer").readOnly=r.busy;
+    $("reply").disabled=r.busy || !hasAnswer || !r.enabled || r.answered;
+  }
+  async function assist(r, path, payload) {
+    const opts={signal:r.abort.signal,cache:"no-store",redirect:"error",headers:{"X-MeshCtx-Assist":"1"}};
+    if (payload) {
+      opts.method="POST";
+      opts.headers["Content-Type"]="application/json";
+      opts.body=JSON.stringify(payload);
+    }
+    const response=await fetch("/api/assist/"+path,opts);
+    if (!response.ok) throw Error("assist");
+    return response.json();
+  }
+  function inspect(r, operation) {
+    return request("inspect",{device:r.device,message_id:r.id,operation});
+  }
+  async function showReview(m, active, enabled, answered) {
+    closeReview();
+    const r=review={device:active.id,id:m.id,prompt:m.text,abort:new AbortController(),
+      jpeg:null,busy:m.action==="picture",enabled,answered};
+    $("forPhone").textContent=active.name+" · #"+m.id;
+    $("question").textContent=m.text;
+    $("response").showModal();
+    updateReview();
+    assist(r,"capabilities").then(data=>{
+      if (!activeReview(r) || !data.models?.length) return;
+      $("model").add(new Option(t("model"),""));
+      for (const id of data.models) $("model").add(new Option(id,id));
+      $("models").hidden=false;
+      updateReview();
+    }).catch(()=>{}); // Manual reply and local OCR work without a model.
+    if (m.action==="picture") {
+      $("feedback").textContent="…";
+      try {
+        const data=await inspect(r,"preview");
+        if (!activeReview(r)) return;
+        $("photo").src="data:image/jpeg;base64,"+data.jpeg;
+        await $("photo").decode();
+        if (!activeReview(r)) return;
+        r.jpeg=data.jpeg;
+        $("photoPane").hidden=$("photo").hidden=$("photoActions").hidden=false;
+        $("feedback").textContent="";
+      } catch (_) {
+        if (activeReview(r)) $("feedback").textContent=t("gone");
+      } finally {
+        if (activeReview(r)) { r.busy=false; updateReview(); }
+      }
+    }
+  }
+  async function reviewAction(name) {
+    const r=review;
+    if (!activeReview(r) || r.busy || $(name).disabled) return;
+    if (name==="erase" && !confirm(t("removePhoto")+"?")) return;
+    if (name==="askModel" && !confirm(t("modelCheck")+"\n"+$("model").value)) return;
+    r.busy=true;
+    $("feedback").textContent="…";
+    updateReview();
+    try {
+      if (name==="erase") {
+        await inspect(r,"remove");
+        if (!activeReview(r)) return;
+        r.jpeg=null;
+        $("photoPane").hidden=$("photo").hidden=$("photoActions").hidden=true;
+        $("photo").removeAttribute("src");
+        $("feedback").textContent=t("gone");
+      } else if (name==="reply") {
+        const text=$("answer").value.trim();
+        if (r.last!==text) {r.nonce=crypto.randomUUID();r.last=text;}
+        await request("send",{device:r.device,reply_to:r.id,text,nonce:r.nonce});
+        if (activeReview(r)) closeReview();
+        await refresh();
+      } else {
+        const data=name==="read" ? await inspect(r,"read") : await assist(r,"suggest",{
+          model:$("model").value,lang:document.documentElement.lang,prompt:r.prompt,jpeg:r.jpeg
+        });
+        if (!activeReview(r)) return;
+        $("answer").value=Array.from(data.text || "").slice(0,2000).join("");
+        $("feedback").textContent=$("answer").value?"":t("noRead");
+      }
+    } catch (_) {
+      if (activeReview(r)) $("feedback").textContent=t(name==="read"?"noRead":"error");
+    } finally {
+      if (activeReview(r)) {r.busy=false;updateReview();}
+    }
+  }
+  $("dismiss").onclick=closeReview;
+  $("response").oncancel=e=>{e.preventDefault();closeReview();};
+  $("answer").oninput=$("model").onchange=updateReview;
+  for (const key of ["erase","read","askModel","reply"]) $(key).onclick=()=>reviewAction(key);
   function render(state) {
     const {enabled,devices,messages,now} = state;
     if (selected && selected !== state.selected) $("draft").value = "";
     selected = state.selected;
     const active = devices.find(x => x.id === selected);
-    const online = d => enabled && now - d.seen < 10;
+    const online = d => enabled && now - d.seen < 26;
     if ($("qr").open && (!enabled || devices.length > Number($("qr").dataset.count))) closeInvite();
     $("status").textContent = enabled ? (active ? t(online(active)?"online":"offline") : t("waiting")) : t("closed");
     $("dot").classList.toggle("on", enabled);
@@ -101,6 +212,11 @@
       };
       $("devices").append(btn);
     }
+    const answered=new Set(messages.filter(m=>m.sender==="pc" && m.reply_to).map(m=>m.reply_to));
+    if (review) {
+      if (!active || selected!==review.device || !messages.some(m=>m.id===review.id)) closeReview();
+      else {review.enabled=enabled;review.answered=answered.has(review.id);updateReview();}
+    }
     const key = JSON.stringify([selected,active?.ack,messages]);
     if (signature===key) return;
     signature = key;
@@ -111,11 +227,17 @@
     for (const m of messages) {
       const own=m.sender==="pc";
       const bubble=node("article",undefined,own?"own":"");
+      if (own && m.reply_to) bubble.append(node("b",t("answer")+" · #"+m.reply_to));
       if (m.action!=="message" && m.action!=="result") bubble.append(node("b",label(m.action)+" · #"+m.id));
       const text=node("div",m.action==="result"?"#"+m.reply_to+" · "+t(m.text):m.text);
       text.dir="auto";
       bubble.append(text,node("small", t(m.sender)+" · "+formatTime(m.stamp)+
         (own ? " · "+t(active.ack>=m.id?"delivered":"queued") : "")));
+      if (!own && ["question","picture"].includes(m.action)) {
+        const respond=node("button",answered.has(m.id)?t("answer"):t("respond"),"handoff");
+        respond.onclick=()=>showReview(m,active,!$("controls").disabled,answered.has(m.id));
+        bubble.append(respond);
+      }
       if (!own && m.action === "message") {
         const handoff = node("button", t("toChat"), "handoff");
         handoff.onclick = () => chatDraft(m.text);

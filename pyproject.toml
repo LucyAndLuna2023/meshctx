@@ -15,6 +15,7 @@ dependencies = [
     "openai>=1.6.0",
     "python-multipart>=0.0.6",
     "pyyaml>=6.0",
+    "Pillow>=10.4",
     "segno>=1.6,<2",
     "cryptography>=3.4.8,<49",
 ]
@@ -22,6 +23,7 @@ license = "AGPL-3.0"
 readme = "README.md"
 
 [project.optional-dependencies]
+phone-ocr = ["rapidocr-onnxruntime>=1.4.4,<1.5"]
 dev = ["pytest>=7.4.3", "pytest-asyncio>=0.23.0", "black>=23.11.0", "flake8>=6.1.0", "python-multipart>=0.0.6", "requests>=2.31.0", "httpx>=0.25.0", "openai>=1.6.0"]
 llm = ["openai>=1.6.0"]
 vector = ["chromadb>=0.4.22", "sentence-transformers>=2.2.2"]

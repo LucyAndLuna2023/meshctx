@@ -101,3 +101,67 @@ def test_paired_conversation(page, server_url):
     finally:
         page.click("#off")
         expect(page.locator("#enable")).to_be_visible()
+
+
+def test_phone_picture_consent_and_manual_reply(page, server_url):
+    """The model is simulated. No real account or network connection is needed."""
+    from tests.test_mobile_channel import _photo
+    host = "127.0.0.1"
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
+    sent = []
+    page.route("**/api/assist/capabilities", lambda route: route.fulfill(json={"models": ["test-model"]}))
+
+    def model(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(json={"text": "Proposed reply"})
+
+    page.route("**/api/assist/suggest", model)
+    open_page(page, server_url, "en")
+    page.fill("#host", host)
+    page.fill("#port", str(port))
+    page.click("#enable")
+    try:
+        page.click("#invite")
+        expect(page.locator("#qr")).to_be_visible()
+        data = json.loads(page.input_value("#payload"))
+        cert = ssl.get_server_certificate((host, port))
+        assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() == data["pin"]
+        with httpx.Client(base_url=f"https://{host}:{port}", trust_env=False,
+                          verify=ssl.create_default_context(cadata=cert)) as peer:
+            device = peer.post("/v1/pair", json={"code": data["code"], "name": "Device A"}).json()
+            peer.headers["Authorization"] = "Bearer " + device["token"]
+            question = dict(nonce="x"*32, text="Explain the screenshot", ask=True, jpeg=_photo())
+            submitted = peer.post("/v1/sync", json={"post": question}).json()
+            page.click("#history .handoff", timeout=15000)
+            expect(page.locator("#photo")).to_be_visible()
+            page.select_option("#model", "test-model")
+            assert not sent
+            page.once("dialog", lambda dlg: dlg.dismiss())
+            page.click("#askModel")
+            assert not sent
+            page.once("dialog", lambda dlg: dlg.accept())
+            page.click("#askModel")
+            expect(page.locator("#answer")).to_have_value("Proposed reply")
+            assert len(sent) == 1 and sent[0]["jpeg"] and sent[0]["prompt"] == question["text"]
+            assert len(peer.post("/v1/sync", json={}).json()["messages"]) == 1
+            page.fill("#answer", "Reviewed locally")
+            page.once("dialog", lambda dlg: dlg.accept())
+            page.click("#erase")
+            expect(page.locator("#photo")).to_be_hidden()
+            page.click("#reply")
+            expect(page.locator("#response")).not_to_be_visible()
+            messages = peer.post("/v1/sync", json={}).json()["messages"]
+            assert len(messages) == 2 and messages[1]["reply_to"] == submitted["saved"]
+            assert messages[1]["text"] == "Reviewed locally" and messages[1]["action"] == "message"
+            page.click("#history .handoff")
+            expect(page.locator("#feedback")).to_have_text(TRANSLATIONS["en"]["phone_gone"])
+            expect(page.locator("#reply")).to_be_disabled()
+            page.click("#dismiss")
+            page.once("dialog", lambda dlg: dlg.accept())
+            page.click("#revoke")
+            expect(page.locator("#send")).to_be_disabled()
+    finally:
+        page.click("#off")
+        expect(page.locator("#enable")).to_be_visible()

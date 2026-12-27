@@ -14,13 +14,14 @@ import threading
 import time
 import uuid
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .core.gateway_connectors import BaseConnector, get_gateway
@@ -32,6 +33,9 @@ ACTIONS = ("message", "map", "calendar", "dial", "camera") + tuple(
 PAIR_TTL = 180
 ACTION_TTL = 600
 MAX_DEVICES = 10
+WAIT_LIMIT = 18
+MAX_JPEG = 320_000
+IMAGE_HISTORY = 12
 
 
 def digest(text):
@@ -55,6 +59,11 @@ class Letter(Input):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class Question(Letter):
+    ask: Literal[True]
+    jpeg: str | None = Field(default=None, min_length=4, max_length=426668)
+
+
 class Result(Input):
     nonce: str = Field(pattern=r"^[a-zA-Z0-9_-]{16,64}$")
     reply_to: int = Field(gt=0, le=2**63-1)
@@ -64,14 +73,21 @@ class Result(Input):
 class Sync(Input):
     forget: bool = False
     after: int = Field(default=0, ge=0, le=2**63-1)
-    post: Letter | Result | None = None
+    post: Question | Letter | Result | None = None
+    wait: int = Field(default=0, ge=0, le=WAIT_LIMIT)
 
 
 class Device(Input):
     device: str = Field(pattern="^[a-f0-9]{32}$")
 
 
+class Inspect(Device):
+    message_id: int = Field(gt=0, le=2**63-1)
+    operation: Literal["preview", "read", "remove"]
+
+
 class Send(Letter, Device):
+    reply_to: int | None = Field(default=None, gt=0, le=2**63-1)
     action: str = "message"
 
     @field_validator("action")
@@ -96,6 +112,46 @@ class Bind(Input):
         return str(addr)
 
 
+def picture(raw):
+    """Validate before storing. Re-encode to discard EXIF and trailing data."""
+    from PIL import Image
+    try:
+        data = base64.b64decode(raw, validate=True)
+        if len(data) > MAX_JPEG:
+            raise ValueError()
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as im:
+            if max(im.size) > 1600 or min(im.size) < 8:
+                raise ValueError()
+            out = io.BytesIO()
+            im.convert("RGB").save(out, format="JPEG", quality=88)
+            if out.tell() > 900_000:
+                raise ValueError()
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise HTTPException(422, "invalid photo") from None
+
+
+_ocr_lock = threading.Lock()
+_ocr = None
+
+
+def read_picture(data):
+    """Explicit local OCR only. The optional model is bundled with the OCR wheel."""
+    global _ocr
+    if not _ocr_lock.acquire(blocking=False):
+        raise HTTPException(429, "image reader busy")
+    try:
+        if _ocr is None:
+            from rapidocr_onnxruntime import RapidOCR
+            _ocr = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+        blocks, _ = _ocr(data)
+        return "\n".join(row[1] for row in (blocks or []))[:2000]
+    except Exception:
+        raise HTTPException(503, "offline image reader unavailable") from None
+    finally:
+        _ocr_lock.release()
+
+
 class Mailbox:
     """One ordered log per device. Never persist raw credentials or pairing invitations."""
     def __init__(self, root):
@@ -103,6 +159,13 @@ class Mailbox:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = self.root / "messages.sqlite"
         self.lock = threading.Lock()
+        self.waiters = {}
+        self.stopping = False
+        # SQLite has one writer. Queue peers here instead of racing BEGIN IMMEDIATE
+        # busy timers. No notification lock or network wait occurs inside a write.
+        self._writer = threading.Lock()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("PRAGMA journal_mode=WAL").fetchone()
         self.invitation = None
         with self.transaction() as db:
             db.executescript("""
@@ -115,16 +178,25 @@ class Mailbox:
                     sender TEXT NOT NULL,nonce TEXT NOT NULL,action TEXT NOT NULL,
                     text TEXT NOT NULL,stamp INTEGER NOT NULL,reply_to INTEGER,
                     UNIQUE(device,sender,nonce),UNIQUE(device,reply_to));
+                CREATE TABLE IF NOT EXISTS pictures(
+                    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                    fingerprint TEXT NOT NULL, jpeg BLOB);
                 CREATE INDEX IF NOT EXISTS by_device ON messages(device,id);
             """)
 
     @contextmanager
-    def transaction(self):
-        with closing(sqlite3.connect(self.db, timeout=5)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            yield db
+    def transaction(self, *, write=True):
+        guard = self._writer if write else nullcontext()
+        try:
+            with guard, closing(sqlite3.connect(self.db, timeout=5)) as db, db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield db
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                raise HTTPException(503, "message store busy, retry") from exc
+            raise
 
     def issue(self):
         code = secrets.token_urlsafe(32)
@@ -153,42 +225,125 @@ class Mailbox:
         return dict(device=device, token=token)
 
     @staticmethod
-    def _append(db, device, sender, item, action="message"):
+    def _append(db, device, sender, item, action="message", photo=None):
         now = int(time.time())
-        reply = item.reply_to if isinstance(item, Result) else None
-        text = item.outcome if reply else item.text
-        if reply:
+        reply = getattr(item, "reply_to", None)
+        text = item.outcome if isinstance(item, Result) else item.text
+        if isinstance(item, Result):
             action = "result"
+        if isinstance(item, Question):
+            action = "picture" if photo else "question"
         previous = db.execute(
             "SELECT id,action,text,reply_to FROM messages WHERE device=? AND sender=? AND nonce=?",
             (device, sender, item.nonce)).fetchone()
         if previous:
             if tuple(previous)[1:] != (action, text, reply):
                 raise HTTPException(409, "message key reused with different content")
+            if photo:
+                saved = db.execute("SELECT fingerprint FROM pictures WHERE message_id=?", (previous[0],)).fetchone()
+                if not saved or saved[0] != digest(item.jpeg):
+                    raise HTTPException(409, "image key reused")
             return previous[0]
         if reply:
             original = db.execute(
-                "SELECT action FROM messages WHERE device=? AND id=? AND sender='pc'",
+                "SELECT action,sender FROM messages WHERE device=? AND id=?",
                 (device, reply)).fetchone()
-            if not original or original[0] == "message":
-                raise HTTPException(409, "no such action")
+            if sender == "phone":
+                if not original or original["sender"] != "pc" or original["action"] == "message":
+                    raise HTTPException(409, "no such action")
+            elif (action != "message" or not original or original["sender"] != "phone"
+                    or original["action"] not in ("picture", "question")):
+                raise HTTPException(409, "invalid reply target")
         try:
             cur = db.execute("""INSERT INTO messages(device,sender,nonce,action,text,stamp,reply_to)
                              VALUES(?,?,?,?,?,?,?)""",
                              (device, sender, item.nonce, action, text, now, reply))
         except sqlite3.IntegrityError as e:
-            raise HTTPException(409, "action already acknowledged") from e
+            raise HTTPException(409, "already acknowledged") from e
+        if photo:
+            db.execute("INSERT INTO pictures VALUES(?,?,?)", (cur.lastrowid, digest(item.jpeg), photo))
+            db.execute("""UPDATE pictures SET jpeg=NULL WHERE message_id IN (
+                SELECT m.id FROM messages m JOIN pictures p ON m.id=p.message_id
+                WHERE m.device=? AND p.jpeg IS NOT NULL ORDER BY m.id DESC LIMIT -1 OFFSET ?)""",
+                       (device, IMAGE_HISTORY))
         return cur.lastrowid
+
+    def inspect(self, item):
+        with self.transaction(write=item.operation == "remove") as db:
+            row = db.execute("""SELECT p.jpeg FROM pictures p JOIN messages m ON m.id=p.message_id
+                                WHERE m.device=? AND m.id=?""", (item.device, item.message_id)).fetchone()
+            if not row or not row[0]:
+                raise HTTPException(404, "photo unavailable")
+            if item.operation == "remove":
+                db.execute("UPDATE pictures SET jpeg=NULL WHERE message_id=?", (item.message_id,))
+                return {"removed": True}
+        if item.operation == "preview":
+            return {"jpeg": base64.b64encode(row[0]).decode("ascii")}
+        return {"text": read_picture(row[0])}
+
+    def _notify(self, auth):
+        with self.lock:
+            if auth in self.waiters:
+                self.waiters[auth].set()
+
+    def shutdown(self):
+        with self.lock:
+            self.stopping = True
+            for event in self.waiters.values():
+                event.set()
 
     def send(self, item):
         with self.transaction() as db:
-            if not db.execute("SELECT 1 FROM devices WHERE id=?", (item.device,)).fetchone():
+            row = db.execute("SELECT auth FROM devices WHERE id=?", (item.device,)).fetchone()
+            if not row:
                 raise HTTPException(404, "unknown device")
-            return self._append(db, item.device, "pc", item, item.action)
+            saved = self._append(db, item.device, "pc", item, item.action)
+        self._notify(row[0])
+        return saved
+
+    def valid(self, token):
+        with self.transaction(write=False) as db:
+            return bool(db.execute("SELECT 1 FROM devices WHERE auth=?", (digest(token),)).fetchone())
 
     def sync(self, token, request):
+        auth = digest(token)
+        if request.forget or request.post or not request.wait:
+            result = self._sync_now(auth, request)
+            if request.forget:
+                self._notify(auth)
+            return result
+        # Register before the first read to avoid losing a send in the read/wait gap.
+        # Only one sleeping worker per authenticated device, never hold SQLite while waiting.
+        if not self.valid(token):
+            raise HTTPException(401, "pairing required")
+        gate = threading.Event()
+        with self.lock:
+            if self.stopping:
+                raise HTTPException(503, "listener stopping")
+            old = self.waiters.get(auth)
+            self.waiters[auth] = gate
+            if old:
+                old.set()
+        try:
+            answer = self._sync_now(auth, request)
+            if not answer["messages"]:
+                gate.wait(request.wait)
+                answer = self._sync_now(auth, request)
+            return answer
+        finally:
+            with self.lock:
+                if self.waiters.get(auth) is gate:
+                    del self.waiters[auth]
+
+    def _sync_now(self, auth, request):
+        photo = None
+        if isinstance(request.post, Question) and request.post.jpeg:
+            with self.transaction(write=False) as check:
+                if not check.execute("SELECT 1 FROM devices WHERE auth=?", (auth,)).fetchone():
+                    raise HTTPException(401, "pairing required")
+            photo = picture(request.post.jpeg)
         with self.transaction() as db:
-            row = db.execute("SELECT id FROM devices WHERE auth=?", (digest(token),)).fetchone()
+            row = db.execute("SELECT id FROM devices WHERE auth=?", (auth,)).fetchone()
             if not row:
                 raise HTTPException(401, "pairing required")
             device = row[0]
@@ -200,14 +355,15 @@ class Mailbox:
                 raise HTTPException(409, "invalid cursor")
             db.execute("UPDATE devices SET seen=?,ack=max(ack,?) WHERE id=?",
                        (int(time.time()), request.after, device))
-            saved = self._append(db, device, "phone", request.post) if request.post else None
+            saved = self._append(db, device, "phone", request.post, photo=photo) if request.post else None
             messages = [dict(x) for x in db.execute(
                 """SELECT id,sender,action,text,stamp,reply_to FROM messages
                    WHERE device=? AND id>? ORDER BY id LIMIT 100""", (device, request.after))]
-        return dict(messages=messages, saved=saved, now=int(time.time()), action_ttl=ACTION_TTL)
+        return dict(messages=messages, saved=saved, now=int(time.time()), action_ttl=ACTION_TTL,
+                    wait_limit=WAIT_LIMIT, questions=True)
 
     def state(self, selected=""):
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             devices = [dict(x) for x in db.execute("SELECT id,name,seen,ack FROM devices ORDER BY rowid")]
             current = next((x for x in devices if selected == x["id"]), None)
             if not selected and devices:
@@ -220,7 +376,10 @@ class Mailbox:
 
     def revoke(self, device):
         with self.transaction() as db:
+            row = db.execute("SELECT auth FROM devices WHERE id=?", (device,)).fetchone()
             db.execute("DELETE FROM devices WHERE id=?", (device,))
+        if row:
+            self._notify(row[0])
 
 
 class PhoneConnector(BaseConnector):
@@ -235,7 +394,7 @@ class PhoneConnector(BaseConnector):
     async def send_message(self, channel_id, text):
         if not self.connected:
             return False
-        self.box.send(Send(device=channel_id, text=text, nonce=uuid.uuid4().hex))
+        await run_in_threadpool(self.box.send, Send(device=channel_id, text=text, nonce=uuid.uuid4().hex))
         return True
 
 
@@ -255,8 +414,14 @@ def phone_app(box, channel):
         size = h.get("content-length", "")
         if request.method != "POST" or request.url.path not in ("/v1/pair", "/v1/sync"):
             return Response(status_code=404)
-        if h.get("origin") or "transfer-encoding" in h or not size.isdigit() or len(size)>5 or int(size)>24576:
+        if h.get("origin") or "transfer-encoding" in h or not size.isdigit() or len(size)>6 or int(size)>460800:
             return Response(status_code=400)
+        if int(size) > 24576:
+            if request.url.path != "/v1/sync":
+                return Response(status_code=400)
+            bearer = h.get("authorization", "")
+            if not bearer.startswith("Bearer ") or len(bearer) != 50 or not await run_in_threadpool(box.valid, bearer[7:]):
+                return Response(status_code=401)
         if h.get("content-type","").split(";")[0].lower() != "application/json":
             return Response(status_code=415)
         now = time.monotonic()
@@ -360,11 +525,13 @@ class Hub:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 sock.bind((addr.host, addr.port))
                 pem, pin = certificate(self.box.root, addr.host)
+                with self.box.lock:
+                    self.box.stopping = False
                 channel = PhoneConnector(self.box)
                 config = uvicorn.Config(phone_app(self.box, channel), ssl_certfile=pem,
                                         ssl_keyfile=pem, lifespan="off", access_log=False,
                                         proxy_headers=False, ws="none", log_level="error",
-                                        timeout_graceful_shutdown=2, limit_concurrency=32)
+                                        timeout_keep_alive=1, timeout_graceful_shutdown=3, limit_concurrency=32)
                 config.load()
                 server = uvicorn.Server(config)
                 worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
@@ -389,6 +556,7 @@ class Hub:
             if self.server:
                 self.channel.connected = self.channel.status.connected = False
                 get_gateway().remove_connector("meshctx")
+                self.box.shutdown()
                 self.server.should_exit = True
                 self.worker.join(timeout=5)
                 if self.worker.is_alive():
@@ -500,3 +668,8 @@ def send(request: Request, body: Send):
 def revoke(request: Request, body: Device):
     get_hub(request.app).box.revoke(body.device)
     return {"revoked": True}
+
+
+@router.post("/inspect")
+def inspect_picture(request: Request, body: Inspect):
+    return get_hub(request.app).box.inspect(body)

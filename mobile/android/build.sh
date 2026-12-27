@@ -28,8 +28,8 @@ assert len(words)==12 and all(x.keys()==words['zh'].keys() for x in words.values
 PY
 cp NOTICE "$tmp/assets/NOTICE.txt"
 "$bt/aapt2" compile --dir res -o "$tmp/res.zip"
-"$bt/aapt2" link -o "$tmp/app.apk" -I "$jar" -A "$tmp/assets" --manifest AndroidManifest.xml "$tmp/res.zip"
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar:$bt/core-lambda-stubs.jar" -classpath "$zxing" -d "$tmp/classes" src/io/meshctx/phone/*.java
+"$bt/aapt2" link --java "$tmp/generated" -o "$tmp/app.apk" -I "$jar" -A "$tmp/assets" --manifest AndroidManifest.xml "$tmp/res.zip"
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar:$bt/core-lambda-stubs.jar" -classpath "$zxing" -d "$tmp/classes" "$tmp/generated/io/meshctx/phone/R.java" src/io/meshctx/phone/*.java
 jar cf "$tmp/app.jar" -C "$tmp/classes" .
 "$bt/d8" --lib "$jar" --min-api 26 --output "$tmp" "$tmp/app.jar" "$zxing"
 (cd "$tmp";zip -q app.apk classes*.dex)
