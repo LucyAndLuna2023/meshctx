@@ -1819,7 +1819,17 @@
   "phone_model": "选择已配置的模型",
   "phone_askModel": "生成答复草稿",
   "phone_modelCheck": "将上方问题和显示的图片发送给所选模型？模型可能在云端运行。",
-  "phone_sendAnswer": "回复这台手机"
+  "phone_sendAnswer": "回复这台手机",
+  "phone_other": "在手机上选择",
+  "phone_appHint": "想打开哪个应用？可留空，由手机选择",
+  "phone_searchApps": "搜索应用或包名",
+  "phone_extract": "只取文字",
+  "phone_allowExtract": "本次连接允许手机取字",
+  "phone_extractHelp": "仅当手机点「只取文字」时，电脑自动识别并回传。保留文字，不保存图片。",
+  "phone_readerMissing": "电脑尚未安装本地识别组件",
+  "phone_extractFailed": "取字失败，请检查电脑设置或换张图片",
+  "phone_forward": "转到其他应用",
+  "phone_needPair": "请先连接支持图片的电脑，再分享图片。"
  },
  "en": {
   " (等待": " (Waiting",
@@ -3641,7 +3651,17 @@
   "phone_model": "Choose a configured model",
   "phone_askModel": "Draft with AI",
   "phone_modelCheck": "Send the question and displayed image to this model? It may run in the cloud.",
-  "phone_sendAnswer": "Reply to this phone"
+  "phone_sendAnswer": "Reply to this phone",
+  "phone_other": "Choose on phone",
+  "phone_appHint": "Optional app name for the phone user",
+  "phone_searchApps": "Search apps or package names",
+  "phone_extract": "Text only",
+  "phone_allowExtract": "Allow phone OCR for this session",
+  "phone_extractHelp": "When you choose Text only, the PC automatically reads the image and sends back the text. Only text is saved.",
+  "phone_readerMissing": "Local OCR is not installed on this computer",
+  "phone_extractFailed": "Could not read text. Check the PC settings or try another image.",
+  "phone_forward": "Use in another app",
+  "phone_needPair": "Connect to a PC with image support before sharing an image."
  },
  "ja": {
   " (等待": " (待機",
@@ -5463,7 +5483,17 @@
   "phone_model": "設定済みモデルを選択",
   "phone_askModel": "AI で下書き",
   "phone_modelCheck": "質問と表示画像を選択したモデルへ送りますか？クラウドの場合があります。",
-  "phone_sendAnswer": "このスマホに返信"
+  "phone_sendAnswer": "このスマホに返信",
+  "phone_other": "スマホで選択",
+  "phone_appHint": "開きたいアプリ名を入力（任意）",
+  "phone_searchApps": "アプリ名またはパッケージ名で検索",
+  "phone_extract": "文字のみ抽出",
+  "phone_allowExtract": "接続中はスマホからの文字認識を許可",
+  "phone_extractHelp": "「文字のみ抽出」を選ぶと PC が自動で認識して返信します。文字だけを保存し、画像は保存しません。",
+  "phone_readerMissing": "PC にローカル文字認識機能がありません",
+  "phone_extractFailed": "文字を抽出できません。PC の設定を確認するか別の画像をお試しください。",
+  "phone_forward": "他のアプリで使う",
+  "phone_needPair": "画像に対応した PC に接続してから画像を共有してください。"
  },
  "ko": {
   " (等待": " (대기",
@@ -7285,7 +7315,17 @@
   "phone_model": "설정된 모델 선택",
   "phone_askModel": "AI로 초안 작성",
   "phone_modelCheck": "질문과 표시된 이미지를 선택한 모델로 보낼까요? 클라우드 모델일 수 있습니다.",
-  "phone_sendAnswer": "이 휴대폰에 답장"
+  "phone_sendAnswer": "이 휴대폰에 답장",
+  "phone_other": "휴대폰에서 선택",
+  "phone_appHint": "열고 싶은 앱 이름 입력 (선택 사항)",
+  "phone_searchApps": "앱 또는 패키지 이름 검색",
+  "phone_extract": "텍스트만 추출",
+  "phone_allowExtract": "연결 중 휴대폰의 문자 인식 요청 허용",
+  "phone_extractHelp": "텍스트만 추출을 선택하면 PC에서 자동으로 인식해 전송합니다. 텍스트만 저장하고 이미지는 저장하지 않습니다.",
+  "phone_readerMissing": "PC에 로컬 문자 인식 기능이 설치되지 않았습니다.",
+  "phone_extractFailed": "인식에 실패했습니다. PC 설정을 확인하거나 다른 이미지를 선택하세요.",
+  "phone_forward": "다른 앱에서 사용",
+  "phone_needPair": "이미지를 공유하기 전에 이미지 지원 PC에 연결하세요."
  },
  "fr": {
   " (等待": " (En attente",
@@ -9107,7 +9147,17 @@
   "phone_model": "Choisir un modèle configuré",
   "phone_askModel": "Brouillon avec IA",
   "phone_modelCheck": "Envoyer la question et l’image affichée au modèle choisi ? Il peut être dans le cloud.",
-  "phone_sendAnswer": "Répondre à ce téléphone"
+  "phone_sendAnswer": "Répondre à ce téléphone",
+  "phone_other": "Choisir sur le téléphone",
+  "phone_appHint": "Nom de l’application à ouvrir (facultatif)",
+  "phone_searchApps": "Rechercher une appli ou un paquet",
+  "phone_extract": "Texte seul",
+  "phone_allowExtract": "Autoriser la reconnaissance pour cette connexion",
+  "phone_extractHelp": "Avec « Texte seul », le PC lit l’image et renvoie le texte automatiquement. Seul le texte est conservé.",
+  "phone_readerMissing": "Reconnaissance locale non installée sur ce PC",
+  "phone_extractFailed": "Lecture impossible. Vérifiez le PC ou essayez une autre image.",
+  "phone_forward": "Utiliser dans une autre appli",
+  "phone_needPair": "Connectez un PC compatible avant de partager une image."
  },
  "de": {
   " (等待": " (Warten",
@@ -10929,7 +10979,17 @@
   "phone_model": "Konfiguriertes Modell wählen",
   "phone_askModel": "KI-Entwurf",
   "phone_modelCheck": "Frage und angezeigtes Bild an das gewählte Modell senden? Es kann in der Cloud laufen.",
-  "phone_sendAnswer": "An dieses Handy antworten"
+  "phone_sendAnswer": "An dieses Handy antworten",
+  "phone_other": "Am Handy auswählen",
+  "phone_appHint": "Gewünschte App (optional)",
+  "phone_searchApps": "App oder Paket suchen",
+  "phone_extract": "Nur Text",
+  "phone_allowExtract": "Texterkennung für diese Verbindung erlauben",
+  "phone_extractHelp": "Bei „Nur Text“ liest der PC das Bild und sendet den Text automatisch zurück. Nur der Text wird gespeichert.",
+  "phone_readerMissing": "Lokale Texterkennung fehlt auf dem PC",
+  "phone_extractFailed": "Lesen fehlgeschlagen. PC prüfen oder anderes Bild wählen.",
+  "phone_forward": "In anderer App nutzen",
+  "phone_needPair": "Vor dem Teilen eines Bildes einen PC mit Bildunterstützung verbinden."
  },
  "es": {
   " (等待": " (Esperando",
@@ -12751,7 +12811,17 @@
   "phone_model": "Elegir modelo configurado",
   "phone_askModel": "Borrador con IA",
   "phone_modelCheck": "¿Enviar la pregunta y la imagen mostrada al modelo elegido? Puede estar en la nube.",
-  "phone_sendAnswer": "Responder a este móvil"
+  "phone_sendAnswer": "Responder a este móvil",
+  "phone_other": "Elegir en el teléfono",
+  "phone_appHint": "Nombre de la app que quieres abrir (opcional)",
+  "phone_searchApps": "Buscar por aplicación o paquete",
+  "phone_extract": "Solo texto",
+  "phone_allowExtract": "Permitir reconocimiento durante esta conexión",
+  "phone_extractHelp": "Con «Solo texto», el PC lee la imagen y devuelve el texto automáticamente. Solo se guarda el texto.",
+  "phone_readerMissing": "El PC no tiene instalado el reconocimiento local",
+  "phone_extractFailed": "No se pudo leer el texto. Revisa el PC o prueba otra imagen.",
+  "phone_forward": "Usar en otra app",
+  "phone_needPair": "Conecta un PC compatible antes de compartir una imagen."
  },
  "it": {
   " (等待": " (attesa",
@@ -14573,7 +14643,17 @@
   "phone_model": "Scegli modello configurato",
   "phone_askModel": "Bozza con IA",
   "phone_modelCheck": "Inviare domanda e immagine visualizzata al modello selezionato? Può essere nel cloud.",
-  "phone_sendAnswer": "Rispondi a questo telefono"
+  "phone_sendAnswer": "Rispondi a questo telefono",
+  "phone_other": "Scegli sul telefono",
+  "phone_appHint": "App da aprire (facoltativo)",
+  "phone_searchApps": "Cerca app o nome del pacchetto",
+  "phone_extract": "Solo testo",
+  "phone_allowExtract": "Consenti il riconoscimento per questa connessione",
+  "phone_extractHelp": "Con «Solo testo», il PC legge l’immagine e restituisce il testo in automatico. Viene salvato solo il testo.",
+  "phone_readerMissing": "Riconoscimento locale non installato sul PC",
+  "phone_extractFailed": "Lettura non riuscita. Controlla il PC o prova un’altra immagine.",
+  "phone_forward": "Usa in un’altra app",
+  "phone_needPair": "Collega un PC compatibile prima di condividere un’immagine."
  },
  "ar": {
   " (等待": " (في الانتظار",
@@ -16395,7 +16475,17 @@
   "phone_model": "اختر نموذجًا معدًا",
   "phone_askModel": "مسودة بالذكاء الاصطناعي",
   "phone_modelCheck": "إرسال السؤال والصورة المعروضة إلى النموذج المختار؟ قد يعمل في السحابة.",
-  "phone_sendAnswer": "الرد على هذا الهاتف"
+  "phone_sendAnswer": "الرد على هذا الهاتف",
+  "phone_other": "اختيار على الهاتف",
+  "phone_appHint": "اسم التطبيق المطلوب (اختياري)",
+  "phone_searchApps": "ابحث عن تطبيق أو حزمة",
+  "phone_extract": "النص فقط",
+  "phone_allowExtract": "السماح باستخراج النص خلال هذا الاتصال",
+  "phone_extractHelp": "عند اختيار «النص فقط» يقرأ الحاسوب الصورة ويرسل النص تلقائيًا. يُحفظ النص فقط دون الصورة.",
+  "phone_readerMissing": "التعرف المحلي على النص غير مثبت على الحاسوب",
+  "phone_extractFailed": "تعذرت القراءة. تحقق من إعدادات الحاسوب أو جرّب صورة أخرى.",
+  "phone_forward": "استخدام في تطبيق آخر",
+  "phone_needPair": "اتصل بحاسوب يدعم الصور قبل مشاركة صورة."
  },
  "ru": {
   " (等待": " (ожидание",
@@ -18217,7 +18307,17 @@
   "phone_model": "Выберите настроенную модель",
   "phone_askModel": "Черновик с ИИ",
   "phone_modelCheck": "Отправить вопрос и изображение выбранной модели? Она может работать в облаке.",
-  "phone_sendAnswer": "Ответить на этот телефон"
+  "phone_sendAnswer": "Ответить на этот телефон",
+  "phone_other": "Выбрать на телефоне",
+  "phone_appHint": "Название приложения (необязательно)",
+  "phone_searchApps": "Поиск приложения или пакета",
+  "phone_extract": "Только текст",
+  "phone_allowExtract": "Разрешить распознавание до отключения",
+  "phone_extractHelp": "В режиме «Только текст» ПК распознаёт изображение и автоматически отправляет текст. Сохраняется только текст.",
+  "phone_readerMissing": "На ПК нет локального распознавания",
+  "phone_extractFailed": "Не удалось прочитать. Проверьте ПК или выберите другое изображение.",
+  "phone_forward": "Открыть в другом приложении",
+  "phone_needPair": "Перед отправкой изображения подключите ПК с поддержкой изображений."
  },
  "he": {
   " (等待": " (ממתין",
@@ -20039,7 +20139,17 @@
   "phone_model": "בחירת מודל מוגדר",
   "phone_askModel": "טיוטה עם AI",
   "phone_modelCheck": "לשלוח את השאלה והתמונה המוצגת למודל הנבחר? ייתכן שהוא פועל בענן.",
-  "phone_sendAnswer": "תשובה לטלפון זה"
+  "phone_sendAnswer": "תשובה לטלפון זה",
+  "phone_other": "בחירה בטלפון",
+  "phone_appHint": "שם היישום לפתיחה (לא חובה)",
+  "phone_searchApps": "חיפוש יישום או חבילה",
+  "phone_extract": "טקסט בלבד",
+  "phone_allowExtract": "לאפשר זיהוי טקסט בחיבור הזה",
+  "phone_extractHelp": "בבחירת ״טקסט בלבד״ המחשב קורא את התמונה ושולח את הטקסט אוטומטית. רק הטקסט נשמר.",
+  "phone_readerMissing": "זיהוי טקסט מקומי לא מותקן במחשב",
+  "phone_extractFailed": "הקריאה נכשלה. יש לבדוק את הגדרות המחשב או לנסות תמונה אחרת.",
+  "phone_forward": "שימוש ביישום אחר",
+  "phone_needPair": "לפני שיתוף תמונה יש להתחבר למחשב התומך בתמונות."
  },
  "fa": {
   " (等待": " (Waiting",
@@ -21861,6 +21971,16 @@
   "phone_model": "انتخاب مدل تنظیم‌شده",
   "phone_askModel": "پیش‌نویس با هوش مصنوعی",
   "phone_modelCheck": "پرسش و تصویر نمایش‌داده‌شده به مدل انتخابی ارسال شود؟ مدل ممکن است ابری باشد.",
-  "phone_sendAnswer": "پاسخ به این گوشی"
+  "phone_sendAnswer": "پاسخ به این گوشی",
+  "phone_other": "انتخاب در گوشی",
+  "phone_appHint": "نام برنامه برای باز کردن (اختیاری)",
+  "phone_searchApps": "جستجوی برنامه یا بسته",
+  "phone_extract": "فقط متن",
+  "phone_allowExtract": "اجازهٔ تشخیص متن برای این اتصال",
+  "phone_extractHelp": "با انتخاب «فقط متن» رایانه تصویر را می‌خواند و متن را خودکار برمی‌گرداند. فقط متن ذخیره می‌شود.",
+  "phone_readerMissing": "تشخیص متن محلی روی رایانه نصب نیست",
+  "phone_extractFailed": "خواندن ممکن نشد. تنظیمات رایانه را بررسی کنید یا تصویر دیگری را امتحان کنید.",
+  "phone_forward": "استفاده در برنامه‌ای دیگر",
+  "phone_needPair": "پیش از اشتراک تصویر، به رایانه‌ای با پشتیبانی تصویر وصل شوید."
  }
 }

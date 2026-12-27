@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import io
 import ipaddress
 import json
@@ -26,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .core.gateway_connectors import BaseConnector, get_gateway
 
-PLATFORMS = ("wechat", "wecom", "feishu", "telegram")
+PLATFORMS = ("wechat", "wecom", "feishu", "telegram", "other")
 ACTIONS = ("message", "map", "calendar", "dial", "camera") + tuple(
     f"{verb}_{platform}" for platform in PLATFORMS for verb in ("open", "share")
 )
@@ -64,6 +65,12 @@ class Question(Letter):
     jpeg: str | None = Field(default=None, min_length=4, max_length=426668)
 
 
+class Extract(Letter):
+    """An explicit one-shot local read. Never store the image as a question."""
+    extract: Literal[True]
+    jpeg: str = Field(min_length=4, max_length=426668)
+
+
 class Result(Input):
     nonce: str = Field(pattern=r"^[a-zA-Z0-9_-]{16,64}$")
     reply_to: int = Field(gt=0, le=2**63-1)
@@ -73,7 +80,7 @@ class Result(Input):
 class Sync(Input):
     forget: bool = False
     after: int = Field(default=0, ge=0, le=2**63-1)
-    post: Question | Letter | Result | None = None
+    post: Extract | Question | Letter | Result | None = None
     wait: int = Field(default=0, ge=0, le=WAIT_LIMIT)
 
 
@@ -101,6 +108,7 @@ class Send(Letter, Device):
 class Bind(Input):
     host: str = Field(max_length=15)
     port: int = Field(default=39443, ge=1024, le=65535)
+    allow_extract: bool = False
 
     @field_validator("host")
     @classmethod
@@ -135,6 +143,10 @@ _ocr_lock = threading.Lock()
 _ocr = None
 
 
+def has_reader():
+    return importlib.util.find_spec("rapidocr_onnxruntime") is not None
+
+
 def read_picture(data):
     """Explicit local OCR only. The optional model is bundled with the OCR wheel."""
     global _ocr
@@ -161,6 +173,8 @@ class Mailbox:
         self.lock = threading.Lock()
         self.waiters = {}
         self.stopping = False
+        self.reader_session = None
+        self.choosers = set()
         # SQLite has one writer. Queue peers here instead of racing BEGIN IMMEDIATE
         # busy timers. No notification lock or network wait occurs inside a write.
         self._writer = threading.Lock()
@@ -233,13 +247,15 @@ class Mailbox:
             action = "result"
         if isinstance(item, Question):
             action = "picture" if photo else "question"
+        if isinstance(item, Extract):
+            action = "extract"
         previous = db.execute(
             "SELECT id,action,text,reply_to FROM messages WHERE device=? AND sender=? AND nonce=?",
             (device, sender, item.nonce)).fetchone()
         if previous:
             if tuple(previous)[1:] != (action, text, reply):
                 raise HTTPException(409, "message key reused with different content")
-            if photo:
+            if photo or isinstance(item, Extract):
                 saved = db.execute("SELECT fingerprint FROM pictures WHERE message_id=?", (previous[0],)).fetchone()
                 if not saved or saved[0] != digest(item.jpeg):
                     raise HTTPException(409, "image key reused")
@@ -252,7 +268,7 @@ class Mailbox:
                 if not original or original["sender"] != "pc" or original["action"] == "message":
                     raise HTTPException(409, "no such action")
             elif (action != "message" or not original or original["sender"] != "phone"
-                    or original["action"] not in ("picture", "question")):
+                    or original["action"] not in ("picture", "question", "extract")):
                 raise HTTPException(409, "invalid reply target")
         try:
             cur = db.execute("""INSERT INTO messages(device,sender,nonce,action,text,stamp,reply_to)
@@ -260,7 +276,9 @@ class Mailbox:
                              (device, sender, item.nonce, action, text, now, reply))
         except sqlite3.IntegrityError as e:
             raise HTTPException(409, "already acknowledged") from e
-        if photo:
+        if isinstance(item, Extract):
+            db.execute("INSERT INTO pictures VALUES(?,?,NULL)", (cur.lastrowid, digest(item.jpeg)))
+        elif photo:
             db.execute("INSERT INTO pictures VALUES(?,?,?)", (cur.lastrowid, digest(item.jpeg), photo))
             db.execute("""UPDATE pictures SET jpeg=NULL WHERE message_id IN (
                 SELECT m.id FROM messages m JOIN pictures p ON m.id=p.message_id
@@ -289,6 +307,7 @@ class Mailbox:
     def shutdown(self):
         with self.lock:
             self.stopping = True
+            self.reader_session = None
             for event in self.waiters.values():
                 event.set()
 
@@ -297,6 +316,8 @@ class Mailbox:
             row = db.execute("SELECT auth FROM devices WHERE id=?", (item.device,)).fetchone()
             if not row:
                 raise HTTPException(404, "unknown device")
+            if item.action in ("open_other", "share_other") and item.device not in self.choosers:
+                raise HTTPException(409, "phone does not offer an app picker")
             saved = self._append(db, item.device, "pc", item, item.action)
         self._notify(row[0])
         return saved
@@ -305,10 +326,10 @@ class Mailbox:
         with self.transaction(write=False) as db:
             return bool(db.execute("SELECT 1 FROM devices WHERE auth=?", (digest(token),)).fetchone())
 
-    def sync(self, token, request):
+    def sync(self, token, request, *, chooser=False):
         auth = digest(token)
         if request.forget or request.post or not request.wait:
-            result = self._sync_now(auth, request)
+            result = self._sync_now(auth, request, chooser)
             if request.forget:
                 self._notify(auth)
             return result
@@ -325,19 +346,48 @@ class Mailbox:
             if old:
                 old.set()
         try:
-            answer = self._sync_now(auth, request)
+            answer = self._sync_now(auth, request, chooser)
             if not answer["messages"]:
                 gate.wait(request.wait)
-                answer = self._sync_now(auth, request)
+                answer = self._sync_now(auth, request, chooser)
             return answer
         finally:
             with self.lock:
                 if self.waiters.get(auth) is gate:
                     del self.waiters[auth]
 
-    def _sync_now(self, auth, request):
+    def _extract(self, auth, request):
+        """Check consent, ownership and retries before doing any image work."""
+        session = self.reader_session
+        with self.transaction(write=False) as db:
+            row = db.execute("SELECT id FROM devices WHERE auth=?", (auth,)).fetchone()
+            if not row:
+                raise HTTPException(401, "pairing required")
+            if db.execute("SELECT 1 FROM messages WHERE device=? AND sender='phone' AND nonce=?",
+                          (row[0], request.post.nonce)).fetchone():
+                # The write transaction below still checks the text and image fingerprint.
+                return None, None
+            if session is None:
+                raise HTTPException(409, "local reading disabled")
+            if request.after and not db.execute("SELECT 1 FROM messages WHERE device=? AND id=?",
+                                                (row[0], request.after)).fetchone():
+                raise HTTPException(409, "invalid cursor")
+        try:
+            text = read_picture(picture(request.post.jpeg)).strip()
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            raise HTTPException(409, "local reader unavailable") from exc
+        if not text:
+            raise HTTPException(409, "no text detected")
+        return session, text
+
+    def _sync_now(self, auth, request, chooser=False):
         photo = None
-        if isinstance(request.post, Question) and request.post.jpeg:
+        session = extracted = None
+        if not request.forget and isinstance(request.post, Extract):
+            session, extracted = self._extract(auth, request)
+        elif not request.forget and isinstance(request.post, Question) and request.post.jpeg:
             with self.transaction(write=False) as check:
                 if not check.execute("SELECT 1 FROM devices WHERE auth=?", (auth,)).fetchone():
                     raise HTTPException(401, "pairing required")
@@ -349,22 +399,32 @@ class Mailbox:
             device = row[0]
             if request.forget:
                 db.execute("DELETE FROM devices WHERE id=?", (device,))
+                self.choosers.discard(device)
                 return {"revoked": True}
             if request.after and not db.execute(
                     "SELECT 1 FROM messages WHERE device=? AND id=?", (device, request.after)).fetchone():
                 raise HTTPException(409, "invalid cursor")
             db.execute("UPDATE devices SET seen=?,ack=max(ack,?) WHERE id=?",
                        (int(time.time()), request.after, device))
+            if extracted and self.reader_session is not session:
+                raise HTTPException(409, "local reading stopped")
             saved = self._append(db, device, "phone", request.post, photo=photo) if request.post else None
+            if extracted and not db.execute("SELECT 1 FROM messages WHERE device=? AND reply_to=?",
+                                            (device, saved)).fetchone():
+                answer = Send(device=device, reply_to=saved, text=extracted, nonce=uuid.uuid4().hex)
+                self._append(db, device, "pc", answer)
+            (self.choosers.add if chooser else self.choosers.discard)(device)
             messages = [dict(x) for x in db.execute(
                 """SELECT id,sender,action,text,stamp,reply_to FROM messages
                    WHERE device=? AND id>? ORDER BY id LIMIT 100""", (device, request.after))]
         return dict(messages=messages, saved=saved, now=int(time.time()), action_ttl=ACTION_TTL,
-                    wait_limit=WAIT_LIMIT, questions=True)
+                    wait_limit=WAIT_LIMIT, questions=True, extract=self.reader_session is not None)
 
     def state(self, selected=""):
         with self.transaction(write=False) as db:
             devices = [dict(x) for x in db.execute("SELECT id,name,seen,ack FROM devices ORDER BY rowid")]
+            for device in devices:
+                device["chooser"] = device["id"] in self.choosers
             current = next((x for x in devices if selected == x["id"]), None)
             if not selected and devices:
                 current = devices[0]
@@ -378,6 +438,7 @@ class Mailbox:
         with self.transaction() as db:
             row = db.execute("SELECT auth FROM devices WHERE id=?", (device,)).fetchone()
             db.execute("DELETE FROM devices WHERE id=?", (device,))
+            self.choosers.discard(device)
         if row:
             self._notify(row[0])
 
@@ -443,7 +504,7 @@ def phone_app(box, channel):
         bearer = request.headers.get("authorization", "")
         if not bearer.startswith("Bearer ") or len(bearer) != 50:
             raise HTTPException(401)
-        answer = box.sync(bearer[7:], body)
+        answer = box.sync(bearer[7:], body, chooser=request.headers.get("x-meshctx-chooser") == "1")
         if body.post:
             channel.status.messages_received += 1
         return answer
@@ -505,6 +566,8 @@ class Hub:
 
     def start(self, addr):
         import uvicorn
+        if addr.allow_extract and not has_reader():
+            raise HTTPException(409, "install phone-ocr to enable local reading")
         with self.lock:
             if self.server:
                 if self.address == addr and self.worker.is_alive():
@@ -521,6 +584,7 @@ class Hub:
                 pem, pin = certificate(self.box.root, addr.host)
                 with self.box.lock:
                     self.box.stopping = False
+                    self.box.reader_session = object() if addr.allow_extract else None
                 channel = PhoneConnector(self.box)
                 config = uvicorn.Config(phone_app(self.box, channel), ssl_certfile=pem,
                                         ssl_keyfile=pem, lifespan="off", access_log=False,
@@ -539,6 +603,7 @@ class Hub:
                     server.should_exit = True
                     raise HTTPException(503, "listener unavailable")
             except BaseException:
+                self.box.shutdown()
                 sock.close()
                 raise
             self.worker, self.server, self.channel = worker, server, channel
@@ -579,6 +644,7 @@ class Hub:
         # Interface discovery and read-only snapshots must never delay start/stop.
         return dict(enabled=enabled, host=address.host if address else "",
                     port=address.port if address else 39443,
+                    reader_available=has_reader(), allow_extract=bool(address and address.allow_extract),
                     choices=[] if enabled else addresses(), now=int(time.time()),
                     **self.box.state(device))
 

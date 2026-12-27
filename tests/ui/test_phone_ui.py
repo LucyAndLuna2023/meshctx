@@ -171,3 +171,52 @@ def test_phone_picture_consent_and_manual_reply(page, server_url):
     finally:
         page.click("#off")
         expect(page.locator("#enable")).to_be_visible()
+
+
+def test_app_choice_stays_on_the_phone(page, server_url):
+    host = "127.0.0.1"
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
+    open_page(page, server_url, "zh")
+    expect(page.locator("#allowExtract")).not_to_be_checked()
+    page.fill("#host", host)
+    page.fill("#port", str(port))
+    page.click("#enable")
+    expect(page.locator("#off")).to_be_visible()
+    try:
+        expect(page.locator("#readerOn")).to_be_hidden()
+        page.click("#invite")
+        expect(page.locator("#qr")).to_be_visible()
+        invite = json.loads(page.input_value("#payload"))
+        cert = ssl.get_server_certificate((host, port))
+        ctx = ssl.create_default_context(cadata=cert)
+        with httpx.Client(base_url=f"https://{host}:{port}", verify=ctx, trust_env=False) as peer:
+            info = peer.post("/v1/pair", json={"name": "Picker", "code": invite["code"]}).json()
+            peer.headers.update({"Authorization": "Bearer " + info["token"], "X-MeshCtx-Chooser": "1"})
+            assert peer.post("/v1/sync", json={}).is_success
+            expect(page.locator("#qr")).not_to_be_visible(timeout=10000)
+            expect(page.locator("#platform option")).to_have_count(5, timeout=10000)
+            page.select_option("#action", "open")
+            page.select_option("#platform", "other")
+            expect(page.locator("#draft")).to_be_visible()
+            page.fill("#draft", "请打开计算器")
+            page.click("#send")
+            expect(page.locator("#history")).to_contain_text("请打开计算器")
+            first = peer.post("/v1/sync", json={}).json()["messages"][0]
+            assert first["action"] == "open_other" and first["text"] == "请打开计算器"
+            page.select_option("#action", "share")
+            page.fill("#draft", "分享测试")
+            page.click("#send")
+            expect(page.locator("#history")).to_contain_text("分享测试")
+            assert peer.post("/v1/sync", json={}).json()["messages"][-1]["action"] == "share_other"
+            del peer.headers["X-MeshCtx-Chooser"]
+            assert peer.post("/v1/sync", json={}).is_success
+            expect(page.locator("#platform option")).to_have_count(4, timeout=10000)
+            expect(page.locator("#action")).to_have_value("message")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.click("#revoke")
+            expect(page.locator("#send")).to_be_disabled()
+    finally:
+        page.click("#off")
+        expect(page.locator("#enable")).to_be_visible()

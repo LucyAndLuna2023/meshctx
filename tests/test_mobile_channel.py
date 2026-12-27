@@ -389,3 +389,111 @@ def test_interface_scan_does_not_block_listener_lock(tmp_path, monkeypatch):
         finally:
             resume.set()
         assert task.result()["enabled"] is False
+
+
+def test_read_only_photo_is_ephemeral_device_bound_and_idempotent(box, monkeypatch):
+    device, token = pair(box)
+    _, other = pair(box, "Other")
+    calls = []
+    monkeypatch.setattr(phone, "read_picture", lambda data: calls.append(len(data)) or "收到的文字")
+    req = phone.Sync(post={"nonce": nonce(), "text": "Text only", "extract": True, "jpeg": _photo()})
+    assert isinstance(req.post, phone.Extract)
+    assert not box.sync(token, phone.Sync())["extract"]
+    with pytest.raises(HTTPException) as blocked:
+        box.sync(token, req)
+    assert blocked.value.status_code == 409 and not calls
+    box.reader_session = object()
+    with pytest.raises(HTTPException) as noauth:
+        box.sync("bad", req)
+    assert noauth.value.status_code == 401 and not calls
+    assert box.sync(token, phone.Sync())["extract"]
+    data = box.sync(token, req)
+    original, answer = data["messages"]
+    assert original["id"] == data["saved"] and original["action"] == "extract"
+    assert answer["sender"] == "pc" and answer["text"] == "收到的文字"
+    assert answer["action"] == "message" and answer["reply_to"] == original["id"]
+    with box.transaction(write=False) as db:
+        assert tuple(db.execute("SELECT length(fingerprint),jpeg FROM pictures").fetchone()) == (64, None)
+    with pytest.raises(HTTPException) as gone:
+        box.inspect(phone.Inspect(device=device, message_id=original["id"], operation="preview"))
+    assert gone.value.status_code == 404 and box.sync(other, phone.Sync())["messages"] == []
+    assert req.post.jpeg not in json.dumps(box.state(device))
+    box.reader_session = None
+    assert box.sync(token, req)["messages"] == data["messages"]
+    with pytest.raises(HTTPException) as conflict:
+        box.sync(token, phone.Sync(post=req.post.model_copy(update={"jpeg": _photo("red")})))
+    assert conflict.value.status_code == 409 and len(calls) == 1
+
+
+@pytest.mark.parametrize("reason,status", [("off",409), ("revoke",401), ("missing",409), ("empty",409), ("busy",429)])
+def test_no_partial_read_on_cancellation_or_failure(box, monkeypatch, reason, status):
+    device, token = pair(box)
+    box.reader_session = object()
+
+    def interrupted(data):
+        # Running independent writes here also verifies that OCR holds no SQLite writer.
+        if reason == "off":
+            box.shutdown()
+            box.reader_session = object()
+        if reason == "revoke":
+            box.revoke(device)
+        if reason in ("missing", "busy"):
+            raise HTTPException(503 if reason == "missing" else 429)
+        return "" if reason == "empty" else "late reply"
+
+    monkeypatch.setattr(phone, "read_picture", interrupted)
+    req = phone.Sync(post=phone.Extract(nonce=nonce(), text="OCR", jpeg=_photo(), extract=True))
+    with pytest.raises(HTTPException) as failure:
+        box.sync(token, req)
+    assert failure.value.status_code == status
+    with box.transaction(write=False) as db:
+        assert db.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM pictures").fetchone()[0] == 0
+
+
+def test_reader_is_opt_in_and_resets_on_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(phone, "get_gateway", lambda: GatewayManager())
+    hub = phone.Hub(tmp_path)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = phone.Bind(host="127.0.0.1", port=sock.getsockname()[1], allow_extract=True)
+    monkeypatch.setattr(phone, "has_reader", lambda: False)
+    with pytest.raises(HTTPException) as unavailable:
+        hub.start(address)
+    assert unavailable.value.status_code == 409 and not hub.state("")["enabled"]
+    monkeypatch.setattr(phone, "has_reader", lambda: True)
+    try:
+        hub.start(address)
+        _, token = pair(hub.box)
+        assert hub.state("")["allow_extract"] and hub.box.sync(token, phone.Sync())["extract"]
+        hub.stop()
+        hub.start(phone.Bind(host=address.host, port=address.port))
+        assert not hub.state("")["allow_extract"] and not hub.box.sync(token, phone.Sync())["extract"]
+    finally:
+        hub.stop()
+
+
+def test_chooser_is_negotiated_without_a_remote_package_or_intent(box):
+    device, token = pair(box)
+    old, _ = pair(box)
+    request = phone.Send(device=device, text="Notes", action="open_other", nonce=nonce())
+    with pytest.raises(HTTPException) as missing:
+        box.send(request)
+    assert missing.value.status_code == 409
+    with TestClient(phone.phone_app(box, phone.PhoneConnector(box))) as peer:
+        headers = {"Authorization": "Bearer " + token, "X-MeshCtx-Chooser": "1"}
+        assert peer.post("/v1/sync", headers=headers, json={}).is_success
+        assert [d["chooser"] for d in box.state(device)["devices"]] == [True, False]
+        mid = box.send(request)
+        reply = peer.post("/v1/sync", headers=headers, json={}).json()["messages"][0]
+        assert reply["id"] == mid and reply["action"] == "open_other"
+        assert "package" not in reply
+        with pytest.raises(HTTPException):
+            box.send(request.model_copy(update={"device": old}))
+        for action in ("open_android.settings", "android.intent.action.VIEW", "open_uri"):
+            with pytest.raises(ValidationError):
+                phone.Send(device=device, text="x", action=action, nonce=nonce())
+        with pytest.raises(ValidationError):
+            phone.Send(device=device, text="x", action="open_other", nonce=nonce(), package="anything")
+        box.revoke(device)
+        assert device not in box.choosers

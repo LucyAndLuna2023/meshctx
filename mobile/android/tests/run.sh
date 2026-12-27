@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 "$bt/aapt2" link -o "$tmp/test.apk" -I "$jar" --manifest tests/AndroidManifest.xml
 javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar:$bt/core-lambda-stubs.jar" -d "$tmp/classes" \
-    src/io/meshctx/phone/{Actions,Link}.java tests/IntentChecks.java
+    src/io/meshctx/phone/{Actions,Link,SelectedPhoto}.java tests/IntentChecks.java
 jar cf "$tmp/checks.jar" -C "$tmp/classes" .
 "$bt/d8" --lib "$jar" --min-api 26 --output "$tmp" "$tmp/checks.jar"
 (cd "$tmp";zip -q test.apk classes*.dex)

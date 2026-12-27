@@ -1,6 +1,8 @@
 package io.meshctx.phone;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.ClipData;
 import android.graphics.*;
 import android.net.Uri;
 import android.util.Base64;
@@ -13,6 +15,32 @@ final class SelectedPhoto {
     private SelectedPhoto(byte[] data){
         preview=BitmapFactory.decodeByteArray(data,0,data.length);
         jpeg=Base64.encodeToString(data,Base64.NO_WRAP);
+    }
+    static Uri sharedUri(Intent source)throws IOException{
+        if(!Intent.ACTION_SEND.equals(source.getAction()) || source.getType()==null
+                || !source.getType().startsWith("image/")
+                || (source.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)
+            throw new IOException("expected one shared image");
+        ClipData clip=source.getClipData();
+        if(clip!=null && clip.getItemCount()!=1)throw new IOException("multiple items");
+        Uri grant=clip==null?null:clip.getItemAt(0).getUri();
+        Object stream=source.getParcelableExtra(Intent.EXTRA_STREAM);
+        if(stream!=null && !(stream instanceof Uri))throw new IOException("not an image");
+        Uri uri=stream==null?grant:(Uri)stream;
+        if(uri==null || !"content".equals(uri.getScheme()) || uri.getAuthority()==null
+                || uri.getAuthority().isEmpty() || uri.getUserInfo()!=null
+                || (grant!=null && !grant.equals(uri)))throw new IOException("invalid shared image");
+        return uri;
+    }
+
+    static SelectedPhoto fromShare(Context context, Intent source)throws Exception{
+        Uri uri=sharedUri(source);
+        if(context.checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new IOException("read permission missing");
+        String type=context.getContentResolver().getType(uri);
+        if(type==null || !type.startsWith("image/"))throw new IOException("not an image");
+        return read(context,uri);
     }
     static SelectedPhoto read(Context context,Uri uri)throws Exception{
         if(uri==null || !"content".equals(uri.getScheme()))throw new IOException();

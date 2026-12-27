@@ -27,7 +27,7 @@ final class PhoneSync {
     private int sequence, waitSeconds, failures;
     private Link.Wait pending;
     JSONObject session;
-    boolean online;
+    boolean online, canExtract;
     long clockOffset;
 
     private PhoneSync(Context context)throws Exception {
@@ -110,7 +110,7 @@ final class PhoneSync {
         if(session==null)return;
         JSONObject old=session;
         cancelWait();
-        sequence++;session=null;online=false;busy=false;clockOffset=0;waitSeconds=0;failures=0;
+        sequence++;session=null;online=false;canExtract=false;busy=false;clockOffset=0;waitSeconds=0;failures=0;
         ui.removeCallbacks(tick);
         if(request)network.execute(()->{
             try{Link.call(old,false,new JSONObject().put("forget",true));}
@@ -153,6 +153,7 @@ final class PhoneSync {
     private void apply(JSONObject reply,JSONObject item)throws Exception{
         JSONArray incoming=reply.getJSONArray("messages");
         boolean supported=reply.optBoolean("questions",false);
+        canExtract=reply.optBoolean("extract",false);
         waitSeconds=Math.max(0,Math.min(18,reply.optInt("wait_limit")));
         boolean dirty=incoming.length()>0 || item!=null || supported!=session.optBoolean("questions");
         boolean received=false;
@@ -188,7 +189,7 @@ final class PhoneSync {
                 next.getJSONArray("outbox").remove(0);
                 storage.save(next);session=next;changed(true);
             }catch(Exception ignored){/* leave the original item available for retry */}
-            warn("error");
+            warn(item.optBoolean("extract")?"extractFailed":"error");
         }
         changed(false);
         failures=Math.min(4,failures+1);

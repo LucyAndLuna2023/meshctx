@@ -23,6 +23,9 @@ button:disabled,fieldset:disabled{opacity:.56;cursor:default}
 button:hover:not(:disabled),button.active{border-color:var(--sea)}
 button.primary{background:var(--sea);color:#082c28;font-weight:680;border-color:transparent}
 aside button,dialog button{width:100%;margin-top:10px}
+.readChoice{display:flex;gap:8px;align-items:flex-start;margin:16px 0 4px;color:inherit;cursor:pointer}
+#allowExtract{width:16px;height:16px;flex:none;accent-color:var(--sea);margin:3px 0 0}
+#readerOn{color:var(--sea)}
 #devices button{text-align:start;overflow-wrap:anywhere}
 #devices button.active{color:var(--sea)}
 #alert,#revoke{color:#ffa9ac}

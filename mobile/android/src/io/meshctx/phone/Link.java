@@ -153,13 +153,17 @@ final class Link {
             conn.setSSLSocketFactory(context.getSocketFactory());
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(5000);
-            conn.setReadTimeout(7000+body.optInt("wait")*1000);
+            JSONObject post=body.optJSONObject("post");
+            conn.setReadTimeout(post!=null && post.optBoolean("extract") ? 90000 : 7000+body.optInt("wait")*1000);
             conn.setUseCaches(false);
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type","application/json");
             // A pinned TLS context is scoped to one exchange. Do not pool its idle socket.
             conn.setRequestProperty("Connection","close");
-            if(!pair) conn.setRequestProperty("Authorization","Bearer "+endpoint.getString("token"));
+            if(!pair){
+                conn.setRequestProperty("Authorization","Bearer "+endpoint.getString("token"));
+                conn.setRequestProperty("X-MeshCtx-Chooser","1");
+            }
             byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
             conn.setDoOutput(true);
             conn.setFixedLengthStreamingMode(bytes.length);

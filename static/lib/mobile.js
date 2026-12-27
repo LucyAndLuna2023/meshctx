@@ -187,6 +187,19 @@
     $("dot").classList.toggle("on", enabled);
     $("connected").hidden = !enabled;
     $("start").hidden = enabled;
+    $("allowExtract").disabled=enabled || !state.reader_available;
+    if ($("allowExtract").disabled) $("allowExtract").checked=false;
+    $("readerHelp").textContent=t(state.reader_available?"extractHelp":"readerMissing");
+    $("readerOn").hidden=!state.allow_extract;
+    const extra=$("platform").querySelector('option[value="other"]');
+    if (active?.chooser && !extra) $("platform").add(new Option(t("other"),"other"));
+    if (!active?.chooser && extra) {
+      if ($("platform").value==="other") {
+        $("action").value="message";
+        $("action").onchange();
+      }
+      extra.remove();
+    }
     $("address").textContent = state.host + ":" + state.port;
     if (!initialized && state.choices.length) {
       for (const addr of state.choices) $("hosts").append(new Option(addr,addr));
@@ -267,7 +280,9 @@
   }
   $("start").onsubmit = ev => {
     ev.preventDefault();
-    act("enable", () => request("enable",{host:$("host").value.trim(),port:Number($("port").value)}));
+    const options={host:$("host").value.trim(),port:Number($("port").value)};
+    if (!$("allowExtract").disabled && $("allowExtract").checked) options.allow_extract=true;
+    act("enable", () => request("enable",options));
   };
   $("off").onclick = () => act("off",async () => {closeInvite(); await request("disable",{});});
   $("invite").onclick = () => act("invite",async () => {
@@ -297,16 +312,19 @@
       await request("revoke",{device}); selected=""; $("draft").value="";
     });
   };
-  $("action").onchange=()=>{
+  $("action").onchange=$("platform").onchange=()=>{
     const a=$("action").value;
+    const choose=a==="open" && $("platform").value==="other";
     $("platform").hidden=!["open","share"].includes(a);
-    $("draft").hidden=["open","camera"].includes(a);
+    $("draft").hidden=!choose && ["open","camera"].includes(a);
+    $("draft").placeholder=t(choose?"appHint":"message");
   };
   $("compose").onsubmit = ev => {
     ev.preventDefault();
     const a=$("action").value;
     const action=$("platform").hidden ? a : a+"_"+$("platform").value;
-    const text=$("draft").hidden ? label(action) : $("draft").value.trim();
+    const text=$("draft").hidden ? label(action) :
+      $("draft").value.trim() || (action==="open_other"?label(action):"");
     if (!text || !selected || $("controls").disabled || $("send").disabled) return;
     const key=JSON.stringify([selected,action,text]);
     if (sendKey?.key!==key) sendKey={key,nonce:crypto.randomUUID().replaceAll("-","")};

@@ -16,8 +16,11 @@
 <form id="start">
 <label for="host">{{ t('phone_host') }}</label>
 <div class="row"><input type="text" dir="ltr" id="host" list="hosts" placeholder="192.168.…" required autocomplete="off"><datalist id="hosts"></datalist><input id="port" aria-label="Port" type="number" dir="ltr" min="1024" max="65535" value="39443" required></div>
+<label class="readChoice"><input type="checkbox" id="allowExtract" autocomplete="off" disabled> {{ t('phone_allowExtract') }}</label>
+<small id="readerHelp">{{ t('phone_extractHelp') }}</small>
 <button class="primary" id="enable">{{ t('phone_enable') }}</button></form>
 <div id="connected" hidden><code dir="ltr" id="address"></code>
+<small id="readerOn" hidden>{{ t('phone_allowExtract') }} ✓</small>
 <button id="invite" class="primary">{{ t('phone_pair') }}</button>
 <button id="off">{{ t('phone_disable') }}</button></div>
 <p id="alert" role="alert"></p>

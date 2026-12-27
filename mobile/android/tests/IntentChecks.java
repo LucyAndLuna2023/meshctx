@@ -26,6 +26,10 @@ public final class IntentChecks extends Instrumentation {
             throw new AssertionError(action);
         } catch (ActivityNotFoundException correct) { count++; }
     }
+    void rejectImage(Intent source) {
+        try {SelectedPhoto.sharedUri(source);throw new AssertionError("unexpected share");}
+        catch(java.io.IOException expected){count++;}
+    }
     void runChecks() throws Exception {
         String draft="草稿 ✓ https://example.invalid/?a=1&b=2";
         String[][] cases={{"wechat","com.tencent.mm"},{"wecom","com.tencent.wework"},
@@ -49,6 +53,36 @@ public final class IntentChecks extends Instrumentation {
         reject("dial","tel:123456");
         reject("dial","555;123");
         reject("run",draft);
+        reject("open_other",draft); // requires a target chosen by the person holding the phone
+        reject("share_other"," ");
+        Intent picker=Actions.resolve(installed(),"share_other",draft);
+        check(Intent.ACTION_CHOOSER.equals(picker.getAction()));
+        Intent target=picker.getParcelableExtra(Intent.EXTRA_INTENT);
+        check(target!=null && Intent.ACTION_SEND.equals(target.getAction()));
+        check("text/plain".equals(target.getType()) && draft.equals(target.getStringExtra(Intent.EXTRA_TEXT)));
+        check(target.getData()==null && target.getComponent()==null && target.getPackage()==null);
+        check(target.getExtras().size()==1);
+        Actions.Target chosen=new Actions.Target("Clock",new ComponentName("test.clock","test.clock.Start"));
+        Intent launch=chosen.intent();
+        check(chosen.component.equals(launch.getComponent()) && Intent.ACTION_MAIN.equals(launch.getAction()));
+        check(launch.hasCategory(Intent.CATEGORY_LAUNCHER));
+        check(launch.getData()==null && launch.getExtras()==null);
+        android.net.Uri photo=android.net.Uri.parse("content://test.gallery/one");
+        Intent incoming=new Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM,photo).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        check(photo.equals(SelectedPhoto.sharedUri(incoming)));
+        rejectImage(new Intent(incoming).setFlags(0));
+        rejectImage(new Intent(incoming).setAction(Intent.ACTION_SEND_MULTIPLE));
+        rejectImage(new Intent(incoming).setType("text/plain"));
+        rejectImage(new Intent(incoming).putExtra(Intent.EXTRA_STREAM,android.net.Uri.parse("file:///sample.jpg")));
+        rejectImage(new Intent(incoming).putExtra(Intent.EXTRA_STREAM,android.net.Uri.parse("https://example.invalid/photo")));
+        rejectImage(new Intent(incoming).putExtra(Intent.EXTRA_STREAM,new Intent()));
+        incoming.setClipData(ClipData.newRawUri("image",android.net.Uri.parse("content://test.gallery/two")));
+        rejectImage(incoming);
+        incoming.removeExtra(Intent.EXTRA_STREAM);
+        check(SelectedPhoto.sharedUri(incoming).equals(incoming.getClipData().getItemAt(0).getUri()));
+        incoming.getClipData().addItem(new ClipData.Item(photo));
+        rejectImage(incoming);
         Intent dial=Actions.resolve(installed(),"dial","+1 (555) 0100");
         check(Intent.ACTION_DIAL.equals(dial.getAction()));
         check("+15550100".equals(dial.getData().getSchemeSpecificPart()));

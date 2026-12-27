@@ -22,7 +22,9 @@ public final class MainActivity extends Activity {
     PhoneSync sync;
     CheckBox background;
     Button askButton,photoButton;
-    int pickerEpoch;
+    AlertDialog photoReview;
+    TextView extractNotice;
+    int pickerEpoch=-1, photoGeneration;
     String photoCaption;
     Link link;
     JSONObject session;
@@ -104,7 +106,7 @@ public final class MainActivity extends Activity {
                     }).setNegativeButton(t("cancel"),(d,i)->finish()).show();
             return;
         }
-        readShare(getIntent());
+        if(state==null)readShare(getIntent());
         build();
     }
     @Override protected void onNewIntent(Intent intent){
@@ -123,10 +125,33 @@ public final class MainActivity extends Activity {
         }
     }
     void readShare(Intent intent){
-        if(Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())){
-            String text=intent.getStringExtra(Intent.EXTRA_TEXT);
-            if(text!=null)shared=text.substring(0,Math.min(text.length(),2000));
-        }
+        if(!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        // A share is a draft. Never replay it when Android recreates this screen.
+        setIntent(new Intent(this,MainActivity.class));
+        try{
+            CharSequence raw=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String text=raw==null?"":raw.subSequence(0,Math.min(raw.length(),2000)).toString();
+            if("text/plain".equals(intent.getType()))shared=text;
+            else if(intent.getType()!=null && intent.getType().startsWith("image/")){
+                if(session==null || !session.optBoolean("questions")){notifyText("needPair");return;}
+                loadPhoto(intent,text,true);
+            }
+        }catch(RuntimeException badShare){notifyText("error");}
+    }
+    void loadPhoto(Intent source,String caption,boolean sharedImage){
+        int expected=epoch, generation=++photoGeneration;
+        io.execute(()->{
+            try{
+                SelectedPhoto photo=sharedImage ? SelectedPhoto.fromShare(this,source)
+                        : SelectedPhoto.read(this,source.getData());
+                ui.post(()->{
+                    if(!isDestroyed() && !isFinishing() && expected==epoch && session!=null &&
+                            generation==photoGeneration)confirmAsk(caption,photo,!sharedImage);
+                });
+            }catch(Exception e){ui.post(()->{
+                if(!isDestroyed() && generation==photoGeneration && expected==epoch)notifyText("error");
+            });}
+        });
     }
     void language(){
         String[] names=new String[LANGS.length];
@@ -192,18 +217,9 @@ public final class MainActivity extends Activity {
         super.onActivityResult(req,result,value);
         if(result!=RESULT_OK || value==null)return;
         if(req==45){
-            int expected=pickerEpoch;
-            if(session==null || expected!=epoch)return;
-            String question=photoCaption;
-            io.execute(()->{
-                try{
-                    SelectedPhoto photo=SelectedPhoto.read(this,value.getData());
-                    ui.post(()->{
-                        if(!isDestroyed() && !isFinishing() && expected==epoch && session!=null)
-                            confirmAsk(question,photo);
-                    });
-                }catch(Exception e){ui.post(()->notifyText("error"));}
-            });
+            if(session==null || pickerEpoch!=epoch)return;
+            pickerEpoch=-1;
+            loadPhoto(value,photoCaption,false);
             return;
         }
         if(session!=null)return;
@@ -275,7 +291,7 @@ public final class MainActivity extends Activity {
         askButton=add(ai,button(t("question"),false,()->{
             String q=draft.getText().toString().trim();
             if(q.isEmpty()){draft.requestFocus();return;}
-            confirmAsk(q,null);
+            confirmAsk(q,null,true);
         }),0,-2,1,0);
         LinearLayout row=line(root,box(true),10);
         add(row,button(t("apps"),false,()->appPicker(draft.getText().toString().trim())),0,-2,1,0);
@@ -285,6 +301,7 @@ public final class MainActivity extends Activity {
     }
     void updateStatus(){
         if(session==null)return;
+        updateExtract();
         background.setChecked(sync.background());
         boolean supported=session.optBoolean("questions");
         askButton.setEnabled(supported);
@@ -313,7 +330,7 @@ public final class MainActivity extends Activity {
                 JSONObject m=source.optJSONObject(i);
                 boolean pending=source==queue,own=pending||"phone".equals(m.optString("sender"));
                 long id=m.optLong("id");
-                String action=m.optString("action",m.has("outcome")?"result":
+                String action=m.optString("action",m.has("outcome")?"result":m.has("extract")?"extract":
                         m.has("jpeg")?"picture":m.has("ask")?"question":"message");
                 String text=m.optString("text",m.optString("outcome"));
                 LinearLayout row=line(feed,box(true),8);
@@ -324,12 +341,18 @@ public final class MainActivity extends Activity {
                 bubble.setBackground(shape(own?ACCENT:CARD,own?ACCENT:LINE,14));
                 if(action.equals("result"))text="#"+m.optLong("reply_to")+" · "+t(text);
                 boolean task=!own && !action.equals("message") && !action.equals("result");
-                if(task || "picture".equals(action) || "question".equals(action))
+                if(task || "picture".equals(action) || "question".equals(action) || "extract".equals(action))
                     line(bubble,label(describe(action)+(pending?"":" · #"+id),14,SEA,true),0);
                 if("message".equals(action) && m.optLong("reply_to")>0)
                     line(bubble,label(t("answer")+" · #"+m.optLong("reply_to"),14,SEA,true),0);
                 TextView textView=line(bubble,label(text,16,FG,false),0);
                 textView.setTextIsSelectable(true);
+                if(!own && "message".equals(action)){
+                    String data=text;
+                    TextView forward=line(bubble,label(t("forward"),14,SEA,true),3);
+                    forward.setMinHeight(dp(44));forward.setGravity(Gravity.CENTER_VERTICAL);
+                    forward.setOnClickListener(v->review("share_other",data,null));
+                }
                 if(task && !handled.contains(id)){
                     if(expired(m))line(bubble,label(t("expired"),13,DIM,false),6);
                     else {
@@ -350,8 +373,10 @@ public final class MainActivity extends Activity {
     }
     void appPicker(String text){
         ArrayList<String> ops=new ArrayList<>();
+        ops.add("open_other");
         for(String name:Actions.apps.keySet())ops.add("open_"+name);
         if(!text.isEmpty()){
+            ops.add("share_other");
             for(String name:Actions.apps.keySet())ops.add("share_"+name);
             ops.addAll(Arrays.asList("map","calendar","dial"));
         }
@@ -364,13 +389,66 @@ public final class MainActivity extends Activity {
     void review(String action,String text,JSONObject task){
         int expected=epoch;
         if(task!=null && (!online || expired(task))){notifyText(online?"expired":"offline");return;}
-        new PrivateDialog().setTitle(describe(action))
+        if("open_other".equals(action)){
+            chooseLauncher(task==null?"":text,task,expected);
+            return;
+        }
+        confirmAction(action,text,task,null,expected);
+    }
+    void chooseLauncher(String note,JSONObject task,int expected){
+        io.execute(()->{
+            try{
+                List<Actions.Target> apps=Actions.launchers(getApplicationContext());
+                ui.post(()->{
+                    if(!visible || isDestroyed() || expected!=epoch)return;
+                    if(apps.isEmpty()){
+                        notifyText("unavailable");
+                        if(task!=null)report(task,"unavailable");
+                        return;
+                    }
+                    LinearLayout content=box(false);
+                    content.setPadding(dp(16),dp(8),dp(16),0);
+                    if(task!=null){
+                        TextView prompt=line(content,label(note,14,DIM,false),0);
+                        prompt.setMaxLines(3);prompt.setEllipsize(TextUtils.TruncateAt.END);
+                    }
+                    EditText search=line(content,field(t("searchApps"),100),8);
+                    search.setSingleLine(true);
+                    ListView list=add(content,new ListView(this),-1,dp(310),1,8);
+                    ArrayAdapter<Actions.Target> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,apps);
+                    list.setAdapter(adapter);
+                    search.addTextChangedListener(new TextWatcher(){
+                        public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+                        public void onTextChanged(CharSequence s,int a,int b,int c){}
+                        public void afterTextChanged(Editable text){adapter.getFilter().filter(text.toString());}
+                    });
+                    Runnable decline=()->{if(task!=null && expected==epoch)report(task,"declined");};
+                    AlertDialog picker=new PrivateDialog().setTitle(t("other")).setView(content)
+                            .setNegativeButton(t("cancel"),(d,i)->decline.run())
+                            .setOnCancelListener(d->decline.run()).show();
+                    list.setOnItemClickListener((parent,row,i,id)->{
+                        Actions.Target selected=adapter.getItem(i);
+                        picker.dismiss();
+                        if(visible && expected==epoch && selected!=null)
+                            confirmAction("open_other",note,task,selected,expected);
+                    });
+                });
+            }catch(RuntimeException unavailable){ui.post(()->{
+                if(visible && expected==epoch){
+                    notifyText("unavailable");
+                    if(task!=null)report(task,"unavailable");
+                }
+            });}
+        });
+    }
+    void confirmAction(String action,String text,JSONObject task,Actions.Target target,int expected){
+        new PrivateDialog().setTitle(target==null?describe(action):target.toString())
             .setMessage(text+"\n\n"+t("review"))
             .setPositiveButton(t("ok"),(d,i)->{
                 if(expected!=epoch || !visible)return;
                 if(task!=null && (!online||expired(task))){notifyText(online?"expired":"offline");return;}
                 String outcome="opened";
-                try{startActivity(Actions.request(this,action,text));}
+                try{startActivity(target==null?Actions.request(this,action,text):target.intent());}
                 catch(Exception ex){outcome="unavailable";notifyText(outcome);}
                 if(task!=null)report(task,outcome);
             }).setNegativeButton(t("cancel"),(d,i)->{
@@ -408,9 +486,9 @@ public final class MainActivity extends Activity {
         }catch(Exception ex){notifyText("unavailable");}
     }
 
-    void confirmAsk(String caption,SelectedPhoto photo){
+    void confirmAsk(String caption,SelectedPhoto photo,boolean fromDraft){
         int expected=epoch;
-        String question=caption.isEmpty()?t("read"):caption;
+        String device=session.optString("device");
         LinearLayout content=box(false);
         content.setPadding(dp(20),dp(10),dp(20),dp(10));
         if(photo!=null){
@@ -418,21 +496,50 @@ public final class MainActivity extends Activity {
             frame.setAdjustViewBounds(true);frame.setMaxHeight(dp(215));
             frame.setImageBitmap(photo.preview);
         }
-        line(content,label(question,16,FG,false),12);
-        line(content,label(t("askHelp"),14,DIM,false),12);
+        EditText prompt=line(content,field(t("question"),2000),12);
+        prompt.setText(caption.trim().isEmpty()?t("read"):caption);
+        line(content,label(t("pc")+" · "+session.optString("host")+"\n"+t("askHelp"),14,DIM,false),12);
         ScrollView wrap=new ScrollView(this);
         wrap.addView(content);
-        new PrivateDialog().setTitle(t(photo==null?"question":"picture")).setView(wrap)
+        AlertDialog.Builder builder=new PrivateDialog().setTitle(t(photo==null?"question":"picture")).setView(wrap)
             .setNegativeButton(t("cancel"),null)
             .setPositiveButton(t("send"),(d,i)->{
-                if(!visible || expected!=epoch || session==null)return;
+                if(!sameDevice(expected,device))return;
+                String question=prompt.getText().toString().trim();
+                if(question.isEmpty()){notifyText("error");return;}
                 try{
                     JSONObject item=new JSONObject().put("ask",true).put("text",question);
                     if(photo!=null)item.put("jpeg",photo.jpeg);
                     enqueue(item);
-                    if(caption.equals(draft.getText().toString().trim()))draft.setText("");
+                    if(fromDraft && caption.equals(draft.getText().toString().trim()))draft.setText("");
                 }catch(Exception e){notifyText("error");}
-            }).show();
+            });
+        if(photo!=null){
+            if(photoReview!=null)photoReview.dismiss();
+            extractNotice=line(content,label(t("extractHelp"),14,SEA,false),10);
+            builder.setNeutralButton(t("extract"),(d,i)->{
+                if(!sameDevice(expected,device))return;
+                if(!online || !sync.canExtract){notifyText("extractFailed");return;}
+                try{
+                    enqueue(new JSONObject().put("extract",true).put("text",t("extract")).put("jpeg",photo.jpeg));
+                }catch(Exception e){notifyText("error");}
+            });
+            photoReview=builder.show();
+            photoReview.setOnDismissListener(d->{
+                if(d==photoReview){photoReview=null;extractNotice=null;}
+            });
+            updateExtract();
+        }else builder.show();
+    }
+    void updateExtract(){
+        if(photoReview==null || !photoReview.isShowing())return;
+        // The initial handshake may arrive after an image launched us from a cold start.
+        int show=online && sync.canExtract?View.VISIBLE:View.GONE;
+        photoReview.getButton(DialogInterface.BUTTON_NEUTRAL).setVisibility(show);
+        extractNotice.setVisibility(show);
+    }
+    boolean sameDevice(int expected,String device){
+        return visible && epoch==expected && session!=null && device.equals(session.optString("device"));
     }
 
     void onSyncChanged(boolean redraw){
@@ -441,6 +548,7 @@ public final class MainActivity extends Activity {
         online=sync.online;clockOffset=sync.clockOffset;
         if((previous==null)!=(session==null) || (previous!=null &&
                 !previous.optString("device").equals(session.optString("device")))){
+            if(photoReview!=null)photoReview.dismiss();
             epoch++;shared="";build();return;
         }
         if(session!=null){
