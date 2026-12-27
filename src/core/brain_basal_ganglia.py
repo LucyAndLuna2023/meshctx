@@ -122,8 +122,8 @@ class StriatalMSNs:
                 if i != j:
                     d1_inhibition += d1_activity[j] * self.lateral_inhibition_weight
                     d2_inhibition += d2_activity[j] * self.lateral_inhibition_weight
-            d1_activity[i] -= d1_inhibition / (self.n_actions - 1)
-            d2_activity[i] -= d2_inhibition / (self.n_actions - 1)
+            d1_activity[i] -= d1_inhibition / max(1, self.n_actions - 1)
+            d2_activity[i] -= d2_inhibition / max(1, self.n_actions - 1)
 
         d1_activity = np.maximum(0.0, d1_activity)
         d2_activity = np.maximum(0.0, d2_activity)

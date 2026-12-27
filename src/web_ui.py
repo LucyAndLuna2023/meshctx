@@ -253,6 +253,7 @@ _TEMPLATES["base.html"] = r"""<!DOCTYPE html>
         <!-- 2026-08-25 004meshctx UI 精简 (模仿 DeepSeek Harness): 主导航只留核心功能,
              其他页面收纳到设置页的"高级功能"区, URL 保留不删功能 -->
         <a href="/ui/chat" class="{% if '/ui/chat' in request.url.path %}active{% endif %}">💬 {{ t("chat") }}</a>
+        <a href="/ui/assist">{{ t('assist_title') }}</a>
         <a href="/ui/setup" class="{% if '/ui/setup' in request.url.path %}active{% endif %}">⚙️ {{ t("setup") }}</a>
     </div>
     <div style="margin-left:auto;display:flex;align-items:center;gap:4px;">
@@ -1782,6 +1783,7 @@ select#quickModel:focus{outline:none;border-color:var(--accent);}
   <span class="status-dot" id="sysDot" title="系统状态"></span>
   <span class="live-indicator" id="liveTag"></span>
   <span class="spacer"></span>
+  <a href="/ui/assist" style="color:var(--accent)">{{ t('assist_title') }}</a>
   <form onsubmit="quickAsk(event)" style="display:flex;gap:4px;align-items:center;">
     <input type="text" id="quickInput" placeholder="{{ t('快速提问...') }}" aria-label="{{ t('快速提问') }}" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:11px;width:140px;font-family:inherit;">
     <button type="submit" style="background:var(--accent);color:#000;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px;font-weight:600;">发送</button>
@@ -3845,6 +3847,11 @@ async def continuity_dashboard(request: Request):
     }, request)
 
 # ── Chat 页面 ───────────────────────────────────────────
+
+@router.get("/assist", response_class=HTMLResponse)
+async def assist_page(request: Request):
+    return _render("assist.html", {"languages": LANGUAGES}, request)
+
 
 @router.get("/desktop", response_class=HTMLResponse)
 async def desktop_page(request: Request):

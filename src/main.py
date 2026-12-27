@@ -1126,6 +1126,8 @@ from .web_ui import router as web_ui_router
 from .core.session_archiver import get_archiver, SessionArchiver
 from .core.watchdog import WatchdogDaemon, get_daemon, HEARTBEAT_FILE
 app.include_router(web_ui_router)
+from src.live_assist import router as live_assist_router
+app.include_router(live_assist_router)
 
 # ─── Crews / 智能体库 / Tuning Web UI（对标 hermes-studio / penguin-harness）──
 from .web_crews import router as web_crews_router
@@ -8052,9 +8054,10 @@ async def code_run(request: Request):
                 preexec_fn=_prelimit,
             )
         elif language in ("bash", "shell", "sh"):
+            import shutil
             result = await asyncio.to_thread(
                 subprocess.run,
-                ["bash", "-c", code],
+                [shutil.which("bash") or "bash", "-c", code],
                 capture_output=True, text=True, timeout=10,
                 preexec_fn=_prelimit,
             )
@@ -8257,14 +8260,6 @@ async def evolution_summary():
         "top_insights": insights[:10],
         "task_types": sorted(set(v.get("task_type", "") for v in loop.insights.values())),
     }
-
-
-@app.post("/api/evolution/reflect")
-async def evolution_reflect_manual():
-    """手动触发反思蒸馏"""
-    from src.core.self_evolution import get_self_evolution
-    out = get_self_evolution().reflect()
-    return {"status": "ok", **out}
 
 
 # ═══════════════════════════════════════════════════════════

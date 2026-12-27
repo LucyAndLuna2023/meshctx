@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="{{ __lang }}" dir="{{ 'rtl' if __lang in ('ar','he','fa') else 'ltr' }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t('assist_title') }} · MeshCtx</title>
+<link rel="stylesheet" href="/static/lib/assist.css?v={{ version }}">
+<script defer src="/static/lib/assist.js?v={{ version }}"></script>
+</head>
+<body>
+<header><div class="wrap row">
+ <a href="/ui/" class="brand">◈ MeshCtx</a><h1>{{ t('assist_title') }}</h1>
+ <select id="locale" aria-label="Language">
+ {% for l in languages %}<option value="{{ l.code }}" {% if l.code == __lang %}selected{% endif %}>{{ l.native }}</option>{% endfor %}
+ </select>
+ <button id="stop">■ {{ t('assist_stop') }} <kbd>Esc</kbd></button>
+</div></header>
+<main class="wrap">
+ <section class="surface">
+  <div class="row"><button id="share">{{ t('assist_share') }}</button><output id="status" role="status">{{ t('assist_ready') }}</output></div>
+  <div id="view">
+   <div id="screen"><video muted playsinline id="feed" hidden></video><span id="mark" hidden></span></div>
+   <div id="empty"><svg viewBox="0 0 80 64" aria-hidden="true"><rect width="72" height="46" x="4" y="3" rx="6"/><path d="M40 49v11M23 60h34M32 19h16M40 11v16"/></svg>{{ t('assist_local') }}</div>
+  </div>
+  <p>{{ t('assist_privacy') }}</p>
+  <div class="row"><select id="model" aria-label="{{ t('assist_model') }}"><option value="">{{ t('assist_model') }}</option></select>
+   <label><input type="checkbox" id="frame" disabled>{{ t('assist_frame') }}</label>
+   <button id="ask" disabled>{{ t('assist_ask') }}</button>
+  </div>
+  <label for="draft">{{ t('assist_draft') }}</label>
+  <textarea id="draft" maxlength="8000" dir="auto" rows="5" placeholder="{{ t('assist_prompt') }}"></textarea>
+  <div class="row"><button id="voice" aria-pressed="false">{{ t('assist_voice') }}</button><span id="interim" dir="auto"></span></div>
+  <p>{{ t('assist_voiceNote') }}</p>
+ </section>
+ <section class="surface">
+  <label for="target">{{ t('assist_target') }}</label>
+  <div class="row">
+   <select id="target"><option value="note">{{ t('assist_note') }}</option><option value="chat">MeshCtx Chat</option>
+   <option value="txt">TXT</option><option value="csv">CSV</option><option value="eml">EML</option></select>
+   <button id="pair" hidden>{{ t('assist_pair') }}</button>
+  </div>
+  <p>{{ t('assist_send') }}</p>
+  <button id="preview" class="primary">{{ t('assist_preview') }}</button>
+  <div id="review" hidden>
+   <b id="chosen"></b><pre id="content" dir="auto"></pre>
+   <button id="apply" class="primary" disabled>{{ t('assist_apply') }}</button>
+  </div>
+  <div id="localNote"><label for="note">{{ t('assist_note') }}</label><textarea rows="6" id="note" dir="auto"></textarea></div>
+  <div class="row"><label><input id="remember" type="checkbox">{{ t('assist_remember') }}</label>
+   <button id="clear">{{ t('assist_clear') }}</button></div>
+ </section>
+</main>
+<div hidden id="labels">{% for key in ('ready','empty','expired','matched','download','error','changed','waiting','listening','off','select') %}
+ <span data-key="{{ key }}">{{ t('assist_' + key) }}</span>{% endfor %}</div>
+</body></html>

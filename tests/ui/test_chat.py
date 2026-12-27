@@ -13,6 +13,8 @@ import pytest
 @pytest.fixture
 def chat_page(page, server_url: str):
     """Navigate to the chat page before each test."""
+    page.failed_routes = []
+    page.on("response", lambda r: page.failed_routes.append((r.status,r.url)) if r.status >= 400 else None)
     page.goto(f"{server_url}/ui/chat")
     page.wait_for_load_state("networkidle")
     return page
@@ -162,6 +164,7 @@ def test_model_selector_exists(chat_page):
 def test_chat_page_loads_without_errors(chat_page):
     """Chat page should load without console errors."""
     # Check that no JS errors were logged during load
+    assert not chat_page.failed_routes
     logs = list(chat_page.context.pages[0].console_messages())
     errors = [msg for msg in logs if msg.type == "error"]
     if errors:

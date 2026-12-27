@@ -526,9 +526,10 @@ class VoiceChat:
         # Real STT (v3.115.33)
         text = self._system_stt(audio)
         return STTResult(
-            text=text if text else "",
+            text=(text or "").strip(),
             provider=stt_provider,
-            success=True,
+            success=bool(text and text.strip()),
+            error="" if text and text.strip() else "speech unavailable or no transcript",
         )
 
     # ── Dialogue ──────────────────────────────────────────────

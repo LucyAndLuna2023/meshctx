@@ -12,11 +12,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26, macos-15-intel]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
+      MESHCTX_REQUIRE_BROWSER: "1"
       PYTHONIOENCODING: utf-8
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"

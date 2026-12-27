@@ -25,6 +25,7 @@ class BrowserState:
     url: str = ""
     title: str = ""
     snapshot: str = ""
+    revision: int = 0
     element_count: int = 0
     console_errors: List[str] = None
     
@@ -41,6 +42,7 @@ class BrowserTool:
         self._page = None
         self._playwright = None
         self.state = BrowserState()
+        self._next_ref = 1
     
     async def _ensure_browser(self):
         """延迟加载浏览器"""
@@ -95,41 +97,52 @@ class BrowserTool:
                 return self.state.snapshot
         return self.state.snapshot
     
-    async def click(self, ref: str) -> Dict:
-        """点击元素 (ref 格式: @e5 或 CSS选择器)"""
+    @staticmethod
+    def _selector(ref: str) -> str:
+        if ref.startswith("@e"):
+            if not ref[2:].isascii() or not ref[2:].isdigit():
+                raise ValueError("invalid element reference")
+            return f'[data-ref="{ref}"]'
+        return ref
+
+    async def click(self, ref: str, *, expected: Optional[Dict] = None) -> Dict:
+        """Wait for an observable outcome when one was specified, never retry a click."""
         await self._ensure_browser()
-        
+        dispatched = False
         try:
-            if ref.startswith("@e"):
-                # data-ref 属性
-                await self._page.click(f'[data-ref="{ref}"]', timeout=5000)
-            else:
-                await self._page.click(ref, timeout=5000)
-            
-            await self._page.wait_for_timeout(500)
+            if expected is not None:
+                if (not isinstance(expected, dict) or set(expected) != {"selector", "text"}
+                        or not all(isinstance(v, str) and v for v in expected.values())):
+                    raise ValueError("expected requires selector and text")
+                from playwright.async_api import expect
+                target = self._page.locator(expected["selector"])
+                if await target.count() and (await target.inner_text(timeout=500)).strip() == expected["text"]:
+                    raise ValueError("outcome already present")
+            await self._page.locator(self._selector(ref)).click(timeout=5000)
+            dispatched = True
+            if expected is not None:
+                await expect(target).to_have_text(expected["text"], timeout=5000)
             await self._update_snapshot()
-            
-            return {"clicked": ref, "url": self.state.url}
+            return {"clicked": ref, "url": self.state.url, "verified": expected is not None}
         except Exception as e:
-            return {"error": str(e), "clicked": ref}
-    
+            if dispatched:
+                await self._update_snapshot()
+            return {"error": str(e), "dispatched": dispatched, "verified": False}
+
     async def type_text(self, ref: str, text: str) -> Dict:
-        """在元素中输入文本"""
         await self._ensure_browser()
-        
         try:
-            if ref.startswith("@e"):
-                selector = f'[data-ref="{ref}"]'
-            else:
-                selector = ref
-            
-            await self._page.fill(selector, text, timeout=5000)
+            target = self._page.locator(self._selector(ref))
+            await target.fill(text, timeout=5000)
+            matches = await target.evaluate(
+                "e=>e.isContentEditable ? e.innerText : e.value", timeout=1000) == text
             await self._update_snapshot()
-            
-            return {"typed": text, "into": ref}
+            if not matches:
+                return {"error": "input verification failed", "verified": False}
+            return {"typed": text, "into": ref, "verified": True}
         except Exception as e:
-            return {"error": str(e)}
-    
+            return {"error": str(e), "verified": False}
+
     async def press_key(self, key: str) -> Dict:
         """按键 (Enter, Tab, Escape等)"""
         await self._ensure_browser()
@@ -302,24 +315,24 @@ class BrowserTool:
     async def _update_snapshot(self):
         """更新页面快照"""
         try:
-            # 注入 data-ref 属性到可交互元素
-            await self._page.evaluate("""
-                document.querySelectorAll('a,button,input,select,textarea,[role="button"]').forEach((el, i) => {
-                    el.setAttribute('data-ref', '@e' + (i + 1));
-                });
-            """)
-            
-            # 收集交互元素列表
+            # References are single-snapshot. Never assign an old ID to a new node.
+            self.state.revision += 1
+            self.state.url = self._page.url
+            self.state.title = await self._page.title()
             elements = await self._page.evaluate("""
-                Array.from(document.querySelectorAll('[data-ref]')).map(el => ({
-                    ref: el.getAttribute('data-ref'),
-                    tag: el.tagName.toLowerCase(),
-                    text: (el.textContent || '').trim().substring(0, 80),
-                    type: el.type || '',
-                    href: el.href || '',
-                }))
-            """)
-            
+                start => {
+                    document.querySelectorAll('[data-ref^="@e"]').forEach(e =>
+                        e.removeAttribute('data-ref'));
+                    return Array.from(document.querySelectorAll(
+                        'a,button,input,select,textarea,[role="button"]')).map((el,i) => {
+                        const ref = '@e' + (start + i);
+                        el.setAttribute('data-ref', ref);
+                        return {ref, tag: el.tagName.toLowerCase(),
+                                text: (el.textContent || '').trim().substring(0,80)};
+                    });
+                }
+            """, self._next_ref)
+            self._next_ref += len(elements)
             self.state.element_count = len(elements)
             
             # 生成快照文本

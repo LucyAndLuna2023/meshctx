@@ -9,11 +9,11 @@ MeshCtx Browser Safety Gate — 浏览器控制安全层 (v3.118)
   ⑤ 审计日志 (内存, 可扩展接 observability)
 
 设计原则 (002 审计通过 v2):
-  - browser_tool.py 零改动, 只在外面包这一层
   - 所有浏览器操作必须经过 execute() 单点入口, 防止绕过
   - 会话内首次任何操作也走 confirm
 """
 import asyncio
+from copy import deepcopy
 import base64
 import logging
 import time
@@ -50,6 +50,7 @@ class PendingAction:
     level: str
     reason: str
     created_at: float
+    revision: Optional[int] = None
     status: str = "pending"  # pending / approved / denied / expired
 
 
@@ -87,6 +88,7 @@ class BrowserSafetyGate:
         if (self._state == "authorized" and self._last_activity
                 and (time.time() - self._last_activity) > self._timeout):
             self._state = "idle"
+            self._pending.clear()
         return self._state
 
     async def authorize(self, cdp_url: str = "") -> Dict:
@@ -113,6 +115,7 @@ class BrowserSafetyGate:
                 logger.warning(f"cookie 恢复失败: {e}")
         except Exception as e:
             return {"ok": False, "error": f"浏览器启动失败: {e}，请先 pip install playwright && playwright install chromium"}
+        self._pending.clear()
         self._state = "authorized"
         self._authorized_at = time.time()
         self._last_activity = time.time()
@@ -123,6 +126,8 @@ class BrowserSafetyGate:
 
     async def revoke(self) -> Dict:
         """撤销授权 + 保存cookie (P1-1) + 销毁浏览器进程"""
+        self._state = "denied"
+        self._pending.clear()
         if self._tool is not None:
             try:
                 # P1-1: revoke 时加密保存当前 cookie 到 vault
@@ -134,8 +139,6 @@ class BrowserSafetyGate:
                 await self._tool.close()
             except Exception:
                 pass
-        self._state = "denied"
-        self._pending.clear()
         self._audit_append("revoke", "", "auto", "executed", "撤销授权")
         logger.info("Browser 已撤销")
         return {"ok": True, "state": "idle"}
@@ -148,7 +151,7 @@ class BrowserSafetyGate:
             if pa.status == "pending":
                 pending.append({
                     "action_id": pa.action_id,
-                    "action": pa.action,
+                    "action": deepcopy(pa.action),
                     "reason": pa.reason,
                     "created_at": pa.created_at,
                 })
@@ -200,7 +203,8 @@ class BrowserSafetyGate:
         if level == LEVEL_CONFIRM:
             async with self._lock:
                 self._pending[action_id] = PendingAction(
-                    action_id, action, level, reason, time.time())
+                    action_id, deepcopy(action), level, reason, time.time(),
+                    getattr(getattr(self._tool, "state", None), "revision", None))
             self._audit_append(action.get("type", ""), action.get("url", ""),
                               level, "pending", reason, action_id)
             return {"ok": False, "need_confirm": True, "action_id": action_id,
@@ -213,7 +217,8 @@ class BrowserSafetyGate:
         """用户对挂起操作的确认/拒绝"""
         async with self._lock:
             pa = self._pending.pop(action_id, None)
-        if pa is None:
+        if (self.state != "authorized" or pa is None or time.time() - pa.created_at > 60
+                or pa.revision != getattr(getattr(self._tool, "state", None), "revision", None)):
             return {"ok": False, "error": "确认项不存在或已过期"}
         if not approved:
             self._audit_append(pa.action.get("type", ""), pa.action.get("url", ""),
@@ -235,7 +240,8 @@ class BrowserSafetyGate:
             elif atype == "snapshot":
                 result = await tool.snapshot(action.get("full", False))
             elif atype == "click":
-                result = await tool.click(action.get("ref", ""))
+                options = {"expected": action["expected"]} if "expected" in action else {}
+                result = await tool.click(action.get("ref", ""), **options)
             elif atype == "type":
                 result = await tool.type_text(action.get("ref", ""), action.get("text", ""))
             elif atype == "press_key":

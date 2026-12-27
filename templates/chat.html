@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>meshctx Chat</title>
+<link rel="icon" type="image/png" href="/static/logo.png">
 <script>
 /* v3.137.9: 主题在 head 内先行应用 — 默认浅色; 若只在 body 尾部设置,
    首屏会先用 :root 深色变量绘制 (黑底黑字/闪黑) 再翻转。 */
@@ -594,6 +595,7 @@ body {
     <div class="conv-dropdown" id="convDropdown" style="display:none"></div>
   </span>
   <button onclick="toggleChatTheme()" id="chatThemeBtn" title="Toggle theme" style="font-size:14px;">☀️</button>
+  <a href="/ui/assist" style="color:var(--muted)">{{ t('assist_title') }}</a>
   <button id="hubBtn" onclick="toggleHubPanel()" title="Agent task center" data-lang-key="hub_title">Agent Hub</button>
   <span style="flex:1"></span>
   <a href="/ui/" style="color:var(--muted);text-decoration:none;font-size:13px" data-lang-key="chat_console">← Console</a>

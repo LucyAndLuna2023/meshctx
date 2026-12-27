@@ -9,12 +9,11 @@ MeshCtx Brain Architecture — 17脑区全导入版本 (v3.118.0)
 4. ✅ 三套代码统一→此为唯一入口
 """
 import numpy as np
-import time
 import logging
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Dict, List, Any
 
 # ── 导入全部真实脑区 ──
-from .brain_hippocampal import HippocampalReplay, MemoryPattern
+from .brain_hippocampal import HippocampalReplay
 from .brain_amygdala import AmygdalaSalience
 from .brain_thalamic import ThalamicGate
 from .brain_cerebellar import CerebellarForwardModel
@@ -94,183 +93,88 @@ class BrainLoop:
             self.gestalt = None
             self._errors.append(f"brain_region_init: {e}")
         
-        self._steps = 0
-        self._successes = 0
-        self._failures = 0
-        self._errors = []
-    
+        self._phi = 0.0
+        self._last_decision = None
+
     def think(self, observation: str, available_actions: List[str] = None,
-              priority: float = 0.5) -> Dict[str, Any]:
-        """完整17脑区认知循环"""
+              priority: float = 0.5, *, visual_input=None) -> Dict[str, Any]:
+        """Produce advice, never permission to act. Accept only a bounded visual grid."""
         self._steps += 1
-        
+        self._last_decision = None
         try:
-            # 1. Amygdala: 情感分析 (真实brain_amygdala)
+            actions = list(dict.fromkeys(available_actions or
+                           ['respond', 'search', 'execute', 'clarify', 'delegate']))
+            if not 1 <= len(actions) <= 32:
+                raise ValueError("expected 1..32 actions")
+            priority = float(np.clip(priority, 0, 1))
+            gate = self.thalamus.gate(1., priority=priority, content=observation)
             threat = self.amygdala.detect_threat(observation)
-            emotion = {
-                'valence': -threat.score if hasattr(threat, 'score') else -0.3,
-                'arousal': threat.score if hasattr(threat, 'score') else 0.5,
-                'threat': threat.score if hasattr(threat, 'score') else 0.0,
-            }
-            
-            # 3. Hippocampus: 记忆检索
+            emotion = dict(valence=float(threat.valence), arousal=float(threat.arousal),
+                           threat=float(threat.integrated_score))
             recalled = self.hippocampus.recall(observation, top_k=3)
-            
-            # 4. Mirror Neurons: 意图推断 (真实brain_mirror)
-            try:
-                intention = {'intention': str(self.mirror.infer_intention(observation))[:100]}
-            except Exception:
-                intention = {'intention': 'unknown'}
-            
-            # 5. DMN: 自省
-            if self._steps % 5 == 0:
-                try:
-                    dmn_state = self.dmn.introspect(topic=observation[:50])
-                except Exception:
-                    pass
-            
-            # 6. Basal Ganglia: 动作选择
-            actions = available_actions or ['respond', 'search', 'execute', 'clarify', 'delegate']
-            try:
-                action, confidence = self.bg.select(actions)
-            except Exception:
-                action, confidence = 'respond', 0.5
-            
-            # 7. Cerebellum: 前向预测
-            try:
-                prediction = self.cerebellum.predict(action, observation[:100])
-            except Exception:
-                prediction = {'outcome': 'unknown'}
-            
-            # 8. ACC: 冲突监控
-            try:
-                conflict = self.acc.detect_conflict(
-                    [(a, self.bg.evaluate(a)) for a in actions]
-                )
-            except Exception:
-                conflict = 0.0
-            
-            # 9. Insula: 内感受
-            try:
-                anomaly = self.insula.is_anomalous()
-            except Exception:
-                anomaly = False
-            
-            # 10. IIT: 意识计量
-            try:
-                phi = self.iit.compute_phi(
-                    np.array([emotion.get('arousal', 0.5), confidence, conflict])
-                )
-            except Exception:
-                phi = 0.5
-            
-            # 11. Emotional: 情绪标记
-            try:
-                self.emotion.tag_experience(observation)
-            except Exception:
-                pass
-            
-            # 12. Hippocampus: 编码经验
-            self.hippocampus.encode(
-                observation,
-                emotional_valence=emotion.get('valence', 0),
-                emotional_arousal=emotion.get('arousal', 0)
-            )
+            mirror = self.mirror.observe(observation[:64], context=observation[:256])
+            intention = dict(intention=mirror.inferred_intention,
+                             confidence=float(mirror.intention_confidence))
+            self.dmn.introspect(topic=observation[:50])
 
-            # ── v3.115.38: Brainstem + NAcc integration (after all cognitive steps) ──
-            try:
-                self.brainstem.update(exertion=confidence, stress=conflict)
-                self.reticular.update(stimulation=confidence)
-                self.homeostatic.update(activity_level=confidence)
-                # NAcc: reward prediction update
-                reward_outcome = self.reward_predictor.update(
-                    hash(observation) % 16, emotion.get('valence', 0) * 0.5 + 0.5
-                )
-                self.motivation.run_cycle(
-                    dopamine_signal=reward_outcome.dopamine_signal,
-                    effort=0.1,
-                )
-                self.wanting_liking.process_reward(
-                    reward=emotion.get('valence', 0),
-                    dopamine=reward_outcome.dopamine_signal,
-                )
-            except Exception:
-                pass
-            
-            # ── v3.115.18+ 恢复: PFC/Visual/LTP/Gnostic 脑区调用 (try/except 兜底) ──
-            try:
-                self.pfc_wm.store(observation[:120], priority=confidence)
-                wm_items = self.pfc_wm.recall(observation[:50], top_k=2)
-                pfc_load = self.pfc_wm.load()
-            except Exception:
-                wm_items, pfc_load = [], 0
-            try:
-                pfc_rule = self.pfc_task.select_rule(
-                    np.array([confidence, conflict, phi])
-                )[0]
-            except Exception:
-                pfc_rule = 0
-            try:
-                pfc_plan = self.pfc_planner.plan(
-                    observation[:80], actions,
-                    transition_fn=lambda s, a: f"{s}→{a}",
-                    goal_fn=lambda s: confidence,
-                )
-            except Exception:
-                pfc_plan = []
-            try:
-                visual_edges = self.visual_gabor.apply(
-                    np.zeros((16, 16), dtype=np.float32)
-                )
-            except Exception:
-                visual_edges = []
-            try:
-                ltp_potentiated = self.ltp.is_potentiated()
-                self.ltp.stimulate(
-                    voltage=-65.0 + 40.0 * confidence,
-                    frequency=100.0,
-                )
-            except Exception:
-                ltp_potentiated = False
-            try:
-                gnostic_result = self.gnostic.recognize(
-                    np.array(
-                        [confidence, conflict, phi,
-                         float(len(observation) % 64),
-                         emotion.get('valence', 0)],
-                        dtype=np.float32,
-                    )
-                )
-            except Exception:
-                gnostic_result = {}
-            
-            logger.info(
-                f"🧠 BrainLoop step={self._steps} action={action} "
-                f"Φ={phi:.2f} conf={confidence:.2f} conflict={conflict:.2f} "
-                f"motiv={self.motivation.motivation:.2f} stable={self.brainstem.is_stable()}"
-            )
-            
-            try:
-                # 文本观察 → 简单特征向量 → Gnostic 直觉场
-                feat_vec = np.zeros(512, dtype=np.float32)
-                for i, ch in enumerate(observation[:256]):
-                    feat_vec[i % 512] += ord(ch) / 255.0
-                gnostic_out = self.gnostic.recognize(feat_vec, attention=confidence)
-                gnostic_label = gnostic_out.get('label') or gnostic_out.get('winner') or 'unknown'
-            except Exception:
-                gnostic_label = 'unknown'
-
-            try:
-                ltp_out = self.ltp.stimulate(voltage=-55.0, frequency=100.0, duration=0.05)
-                ltp_state = self.ltp.get_state()
-            except Exception:
-                ltp_state = {}
-
-            try:
-                visual_out = {'features': len(self.visual_buffer.buffer) if hasattr(self.visual_buffer, 'buffer') else 0}
-            except Exception:
-                visual_out = {'features': 0}
-
+            # Retain learned values only when action indices still mean the same thing.
+            if self.bg.actions != actions:
+                self.bg = BasalGanglia(n_actions=len(actions))
+                self.bg.register_actions(actions)
+            drive = np.array([priority + 0.2 * (a.casefold() in observation.casefold())
+                              for a in actions])
+            choice = self.bg.select(drive)
+            action, confidence = choice.selected_action, float(choice.confidence)
+            state = np.array([priority, gate.confidence, threat.arousal, threat.valence,
+                              threat.integrated_score, len(recalled)/3, confidence, 0.])
+            command = np.array([actions.index(action)/len(actions), confidence,
+                                choice.go_signal, choice.nogo_signal])
+            forecast = self.cerebellum.predict(state, command)
+            prediction = dict(confidence=float(forecast.confidence),
+                              state=forecast.predicted_state.tolist())
+            conflict = float(self.acc.evaluate_response(
+                np.array(list(choice.all_candidates.values())), int(np.argmax(drive))
+            )['combined_conflict'])
+            report, _ = self.insula.process(
+                {'heart_rate': self.brainstem.vitals.heart_rate},
+                emotional_context=emotion['valence'])
+            anomaly = bool(report.is_anomalous)
+            self.iit.update_state(np.array([threat.arousal, confidence, conflict,
+                                            priority, float(gate.passed)]))
+            phi = self._phi = float(self.iit.compute_phi(max_mech_size=1).phi_max)
+            self.emotion.tag_experience(observation)
+            self.hippocampus.encode(observation, emotional_valence=emotion['valence'],
+                                    emotional_arousal=emotion['arousal'])
+            self.stdp.step({0: priority, 1: confidence, 2: conflict})
+            self.brainstem.update(exertion=confidence, stress=conflict)
+            self.reticular.update(stimulation=confidence)
+            self.homeostatic.update(activity_level=confidence)
+            reward_outcome = self.reward_predictor.update(
+                hash(observation) % 16, emotion['valence'] * 0.5 + 0.5)
+            self.motivation.run_cycle(dopamine_signal=reward_outcome.dopamine_signal, effort=0.1)
+            self.wanting_liking.process_reward(reward=emotion['valence'],
+                                              dopamine=reward_outcome.dopamine_signal)
+            self.pfc_wm.store(observation[:120], priority=confidence)
+            pfc_load = self.pfc_wm.load()
+            pfc_rule = int(self.pfc_task.select_rule(
+                np.array([confidence, conflict, phi, priority]))[0])
+            pfc_plan = self.pfc_planner.plan(
+                observation[:80], actions, transition_fn=lambda s, a: f"{s}→{a}",
+                goal_fn=lambda s: confidence)
+            grid = np.zeros((16, 16), dtype=np.float32) if visual_input is None else (
+                np.asarray(visual_input, dtype=np.float32))
+            if grid.shape != (16, 16) or not np.isfinite(grid).all():
+                raise ValueError('invalid visual grid')
+            visual_edges = self.visual_gabor.apply(grid)
+            if visual_input is not None:
+                self.visual_buffer.push(grid.copy())
+            self.ltp.stimulate(voltage=-65.0 + 40.0 * confidence, frequency=100.0)
+            ltp_potentiated = self.ltp.is_potentiated()
+            feat = np.zeros(512, dtype=np.float32)
+            feat[:256] = grid.ravel()
+            feat[256:256+len(observation[:256])] = [ord(c)/65535 for c in observation[:256]]
+            gnostic_result = self.gnostic.recognize(feat, attention=confidence)
+            self._last_decision = (observation, action, state)
             return {
                 'action': action,
                 'confidence': confidence,
@@ -321,57 +225,38 @@ class BrainLoop:
                            success: bool, reward: float = 0.0):
         """学习回路 — 各脑区API差异用try/except适配"""
         try:
-            try:
-                self.bg.reinforce(action, reward if success else -0.2)
-            except Exception as e:
-                logger.debug(f"BasalGanglia reinforce: {e}")
-            
-            try:
-                self.cerebellum.learn(action, observation[:100],
-                                     'success' if success else 'failure', success)
-            except Exception as e:
-                logger.debug(f"Cerebellum learn: {e}")
-
-            # ── v3.115.38: NAcc post-outcome learning ──
-            try:
-                outcome_reward = 1.0 if success else (reward if reward < 0 else -0.2)
-                self.reward_predictor.update(
-                    hash(observation) % 16, outcome_reward
-                )
-                self.motivation.consume_reward(abs(reward) if success else 0.0)
-                self.wanting_liking.process_reward(
-                    reward=1.0 if success else -0.3,
-                    dopamine=0.7 if success else 0.1,
-                )
-            except Exception:
-                pass
-            
+            value = (reward if reward else 1.) if success else min(-0.2, reward)
+            if self._last_decision and self._last_decision[:2] == (observation, action):
+                actual = self._last_decision[2].copy()
+                self._last_decision = None
+                actual[-1] = value
+                self.bg.provide_reward(value)
+                self.cerebellum.update(actual)
+                if success:
+                    self.stdp.deliver_reward(value)
+                else:
+                    self.stdp.deliver_punishment(-value)
+            self.reward_predictor.update(hash(observation) % 16, value)
+            self.motivation.consume_reward(max(0., value))
+            self.wanting_liking.process_reward(reward=value, dopamine=0.7 if success else 0.1)
             if success:
                 self._successes += 1
                 if self._steps % 10 == 0:
-                    try:
-                        self.hippocampus.consolidate()
-                    except Exception:
-                        pass
+                    self.hippocampus.consolidate()
             else:
                 self._failures += 1
-            
-            if self._steps % 10 == 0:
-                try:
-                    if self.hippocampus.detect_swr(5):
-                        self.hippocampus.replay_swr(3)
-                except Exception:
-                    pass
-                    
+            if self._steps % 10 == 0 and self.hippocampus.detect_swr(5):
+                self.hippocampus.replay_swr(3)
         except Exception as e:
-            logger.warning(f"🧠 BrainLoop learn error: {e}")
-    
+            self._errors.append(str(e))
+            logger.warning("BrainLoop learn error: %s", e)
+
     def stats(self) -> dict:
         return {
             'steps': self._steps,
             'success_rate': self._successes / max(1, self._steps),
-            'dopamine': getattr(self.bg, 'dopamine', 0.5),
-            'phi': self.iit.current_phi() if hasattr(self.iit, 'current_phi') else 0,
+            'dopamine': float(self.bg.dopamine.current_da),
+            'phi': self._phi,
             'hippocampus': self.hippocampus.stats(),
             'errors': len(self._errors),
             'last_error': self._errors[-1] if self._errors else None,

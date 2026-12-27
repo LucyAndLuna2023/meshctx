@@ -328,3 +328,22 @@ class TestP1AuditObservability:
         r = await gate.execute({"type": "navigate", "url": "https://a.com"})
         await gate.confirm(r["action_id"], approved=True)
         assert gate.audit_log()
+
+
+async def test_snapshot_approval_is_short_lived_and_immutable(authed):
+    original = {"type":"type", "ref":"#draft", "text":"reviewed"}
+    item = await authed.execute(original)
+    original["text"] = "unapproved"
+    authed.session()["pending_confirm"][0]["action"]["text"] = "tampered"
+    assert (await authed.confirm(item["action_id"],True))["ok"]
+    assert ("type", "#draft", "reviewed") in authed._tool.calls
+    for mode in ("timeout", "reauthorize", "revoke"):
+        item = await authed.execute(original)
+        if mode == "timeout":
+            authed._pending[item["action_id"]].created_at -= 61
+        elif mode == "reauthorize":
+            await authed.authorize()
+        else:
+            await authed.revoke()
+        assert not (await authed.confirm(item["action_id"],True))["ok"]
+    assert ("type","#draft","unapproved") not in authed._tool.calls

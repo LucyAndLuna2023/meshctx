@@ -16,6 +16,9 @@ try:
 except Exception:
     _chromium_ok = False
 
+if not _chromium_ok and os.environ.get("MESHCTX_REQUIRE_BROWSER") == "1":
+    raise pytest.UsageError("Chromium is required for this run")
+
 # ── meshctx 开源/闭源拆分 (2026-08-08) ─────────────────────────────
 # 公开仓库中 33 个核心模块是接口 stub (实现位于私有仓库 meshctx-core)。
 # 依赖这些核心实现的测试在 stub 模式下自动 skip；安装 meshctx-core 后自动恢复。
