@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.request
 
+from smoke_phone_release import smoke_phone
 from macos_release import ROOT, VERSION, check, digest, packages
 
 
@@ -78,6 +79,7 @@ def smoke(home):
                     with client.open(f"http://127.0.0.1:{port}/{route}", timeout=8) as page:
                         check(page.status == 200 and page.read() == (ROOT / "docs" / name).read_bytes(),
                               "Unexpected web resource: " + route)
+                smoke_phone(port)
                 print("PASS: 5 installed web resources matched the release")
                 print(f"PASS: native installer and /health v{VERSION} on {platform.machine()}")
                 return

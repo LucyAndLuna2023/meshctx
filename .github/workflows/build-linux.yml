@@ -67,7 +67,8 @@ jobs:
           *.sha256
 
   build-portable:
-    runs-on: ubuntu-latest
+    # The build system determines the glibc baseline of bundled libraries.
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
     - uses: actions/checkout@v4
@@ -79,6 +80,9 @@ jobs:
     - name: Install dependencies
       run: |
         pip install -r requirements.txt -r packaging/requirements-phone.txt
+        # The reader only needs image codecs. Keep Qt, X11 and GL out of the Linux CLI.
+        pip uninstall -y opencv-python
+        pip install --only-binary=:all: opencv-python-headless==4.12.0.88
         pip install pyinstaller pycryptodome
 
     - name: Install closed-source core (meshctx-core, optional)
