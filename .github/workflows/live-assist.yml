@@ -1,0 +1,49 @@
+name: Live assist cross-platform
+on:
+  push:
+    branches: ['feature/live-assist-20261227']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Test dependencies
+        run: |
+          python -m pip install -r requirements.txt -e ".[dev]"
+          python -m playwright install chromium
+      - name: Collect and run all tests
+        run: python -m pytest tests/ -q -rs --tb=short --junitxml=full.xml
+      - name: Result counts
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("full.xml")
+          for s in root.iter("testsuite"):
+              print("TOTAL",s.attrib)
+          for case in root.iter("testcase"):
+              if case.find("failure") is not None or case.find("error") is not None:
+                  print("FAILED",case.get("classname"),case.get("name"))
+          PY

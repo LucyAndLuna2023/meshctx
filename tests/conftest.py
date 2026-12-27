@@ -12,7 +12,7 @@ _chromium_ok = True
 try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        _chromium_ok = bool(p.chromium.executable_path)
+        _chromium_ok = os.path.isfile(p.chromium.executable_path)
 except Exception:
     _chromium_ok = False
 
@@ -59,10 +59,6 @@ def pytest_collection_modifyitems(items):
             if not _chromium_ok:
                 item.add_marker(
                     pytest.mark.skip(reason="Playwright Chromium not installed")
-                )
-            else:
-                item.add_marker(
-                    pytest.mark.skip(reason="UI测试需要浏览器环境 (WSL不支持)")
                 )
         # stub 模式下跳过依赖闭源核心实现的测试
         if _MESHCTX_CORE_STUB and any(h in item.nodeid for h in _CORE_MODULE_HINTS):
