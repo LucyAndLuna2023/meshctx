@@ -493,6 +493,10 @@ def phone_app(box, channel):
         history.append(now)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        # The mobile listener has a short idle timeout. Tell pooled HTTP/1.1
+        # clients to discard this socket after each complete poll or upload.
+        if request.scope.get("http_version") == "1.1":
+            response.headers["Connection"] = "close"
         return response
 
     @app.post("/v1/pair")

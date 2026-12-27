@@ -1829,7 +1829,8 @@
   "phone_readerMissing": "电脑尚未安装本地识别组件",
   "phone_extractFailed": "取字失败，请检查电脑设置或换张图片",
   "phone_forward": "转到其他应用",
-  "phone_needPair": "请先连接支持图片的电脑，再分享图片。"
+  "phone_needPair": "请先连接支持图片的电脑，再分享图片。",
+  "phone_pickAgain": "分享的图片无法读取。要从手机重新选择一张图片吗？"
  },
  "en": {
   " (等待": " (Waiting",
@@ -3661,7 +3662,8 @@
   "phone_readerMissing": "Local OCR is not installed on this computer",
   "phone_extractFailed": "Could not read text. Check the PC settings or try another image.",
   "phone_forward": "Use in another app",
-  "phone_needPair": "Connect to a PC with image support before sharing an image."
+  "phone_needPair": "Connect to a PC with image support before sharing an image.",
+  "phone_pickAgain": "The shared image could not be read. Choose a picture from this phone instead?"
  },
  "ja": {
   " (等待": " (待機",
@@ -5493,7 +5495,8 @@
   "phone_readerMissing": "PC にローカル文字認識機能がありません",
   "phone_extractFailed": "文字を抽出できません。PC の設定を確認するか別の画像をお試しください。",
   "phone_forward": "他のアプリで使う",
-  "phone_needPair": "画像に対応した PC に接続してから画像を共有してください。"
+  "phone_needPair": "画像に対応した PC に接続してから画像を共有してください。",
+  "phone_pickAgain": "共有された画像を読み取れませんでした。スマホから画像を選び直しますか？"
  },
  "ko": {
   " (等待": " (대기",
@@ -7325,7 +7328,8 @@
   "phone_readerMissing": "PC에 로컬 문자 인식 기능이 설치되지 않았습니다.",
   "phone_extractFailed": "인식에 실패했습니다. PC 설정을 확인하거나 다른 이미지를 선택하세요.",
   "phone_forward": "다른 앱에서 사용",
-  "phone_needPair": "이미지를 공유하기 전에 이미지 지원 PC에 연결하세요."
+  "phone_needPair": "이미지를 공유하기 전에 이미지 지원 PC에 연결하세요.",
+  "phone_pickAgain": "공유된 이미지를 읽을 수 없습니다. 휴대폰에서 이미지를 다시 선택할까요?"
  },
  "fr": {
   " (等待": " (En attente",
@@ -9157,7 +9161,8 @@
   "phone_readerMissing": "Reconnaissance locale non installée sur ce PC",
   "phone_extractFailed": "Lecture impossible. Vérifiez le PC ou essayez une autre image.",
   "phone_forward": "Utiliser dans une autre appli",
-  "phone_needPair": "Connectez un PC compatible avant de partager une image."
+  "phone_needPair": "Connectez un PC compatible avant de partager une image.",
+  "phone_pickAgain": "Image partagée illisible. Choisir une image sur ce téléphone ?"
  },
  "de": {
   " (等待": " (Warten",
@@ -10989,7 +10994,8 @@
   "phone_readerMissing": "Lokale Texterkennung fehlt auf dem PC",
   "phone_extractFailed": "Lesen fehlgeschlagen. PC prüfen oder anderes Bild wählen.",
   "phone_forward": "In anderer App nutzen",
-  "phone_needPair": "Vor dem Teilen eines Bildes einen PC mit Bildunterstützung verbinden."
+  "phone_needPair": "Vor dem Teilen eines Bildes einen PC mit Bildunterstützung verbinden.",
+  "phone_pickAgain": "Das geteilte Bild lässt sich nicht lesen. Ein Bild vom Handy auswählen?"
  },
  "es": {
   " (等待": " (Esperando",
@@ -12821,7 +12827,8 @@
   "phone_readerMissing": "El PC no tiene instalado el reconocimiento local",
   "phone_extractFailed": "No se pudo leer el texto. Revisa el PC o prueba otra imagen.",
   "phone_forward": "Usar en otra app",
-  "phone_needPair": "Conecta un PC compatible antes de compartir una imagen."
+  "phone_needPair": "Conecta un PC compatible antes de compartir una imagen.",
+  "phone_pickAgain": "No se pudo leer la imagen compartida. ¿Quieres elegir una imagen en el teléfono?"
  },
  "it": {
   " (等待": " (attesa",
@@ -14653,7 +14660,8 @@
   "phone_readerMissing": "Riconoscimento locale non installato sul PC",
   "phone_extractFailed": "Lettura non riuscita. Controlla il PC o prova un’altra immagine.",
   "phone_forward": "Usa in un’altra app",
-  "phone_needPair": "Collega un PC compatibile prima di condividere un’immagine."
+  "phone_needPair": "Collega un PC compatibile prima di condividere un’immagine.",
+  "phone_pickAgain": "Impossibile leggere l’immagine condivisa. Scegliere un’immagine dal telefono?"
  },
  "ar": {
   " (等待": " (في الانتظار",
@@ -16485,7 +16493,8 @@
   "phone_readerMissing": "التعرف المحلي على النص غير مثبت على الحاسوب",
   "phone_extractFailed": "تعذرت القراءة. تحقق من إعدادات الحاسوب أو جرّب صورة أخرى.",
   "phone_forward": "استخدام في تطبيق آخر",
-  "phone_needPair": "اتصل بحاسوب يدعم الصور قبل مشاركة صورة."
+  "phone_needPair": "اتصل بحاسوب يدعم الصور قبل مشاركة صورة.",
+  "phone_pickAgain": "تعذرت قراءة الصورة المشتركة. هل تريد اختيار صورة من الهاتف؟"
  },
  "ru": {
   " (等待": " (ожидание",
@@ -18317,7 +18326,8 @@
   "phone_readerMissing": "На ПК нет локального распознавания",
   "phone_extractFailed": "Не удалось прочитать. Проверьте ПК или выберите другое изображение.",
   "phone_forward": "Открыть в другом приложении",
-  "phone_needPair": "Перед отправкой изображения подключите ПК с поддержкой изображений."
+  "phone_needPair": "Перед отправкой изображения подключите ПК с поддержкой изображений.",
+  "phone_pickAgain": "Не удалось открыть изображение. Выбрать другое на телефоне?"
  },
  "he": {
   " (等待": " (ממתין",
@@ -20149,7 +20159,8 @@
   "phone_readerMissing": "זיהוי טקסט מקומי לא מותקן במחשב",
   "phone_extractFailed": "הקריאה נכשלה. יש לבדוק את הגדרות המחשב או לנסות תמונה אחרת.",
   "phone_forward": "שימוש ביישום אחר",
-  "phone_needPair": "לפני שיתוף תמונה יש להתחבר למחשב התומך בתמונות."
+  "phone_needPair": "לפני שיתוף תמונה יש להתחבר למחשב התומך בתמונות.",
+  "phone_pickAgain": "לא ניתן לקרוא את התמונה ששיתפת. לבחור תמונה מהטלפון?"
  },
  "fa": {
   " (等待": " (Waiting",
@@ -21981,6 +21992,7 @@
   "phone_readerMissing": "تشخیص متن محلی روی رایانه نصب نیست",
   "phone_extractFailed": "خواندن ممکن نشد. تنظیمات رایانه را بررسی کنید یا تصویر دیگری را امتحان کنید.",
   "phone_forward": "استفاده در برنامه‌ای دیگر",
-  "phone_needPair": "پیش از اشتراک تصویر، به رایانه‌ای با پشتیبانی تصویر وصل شوید."
+  "phone_needPair": "پیش از اشتراک تصویر، به رایانه‌ای با پشتیبانی تصویر وصل شوید.",
+  "phone_pickAgain": "تصویر اشتراک‌گذاری‌شده خوانده نشد. می‌خواهید از گوشی تصویری انتخاب کنید؟"
  }
 }

@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     AlertDialog photoReview;
     TextView extractNotice;
     int pickerEpoch=-1, photoGeneration;
+    boolean pickerUsesDraft;
     String photoCaption;
     Link link;
     JSONObject session;
@@ -140,16 +141,25 @@ public final class MainActivity extends Activity {
     }
     void loadPhoto(Intent source,String caption,boolean sharedImage){
         int expected=epoch, generation=++photoGeneration;
+        boolean fromDraft=!sharedImage && pickerUsesDraft;
         io.execute(()->{
             try{
                 SelectedPhoto photo=sharedImage ? SelectedPhoto.fromShare(this,source)
                         : SelectedPhoto.read(this,source.getData());
                 ui.post(()->{
                     if(!isDestroyed() && !isFinishing() && expected==epoch && session!=null &&
-                            generation==photoGeneration)confirmAsk(caption,photo,!sharedImage);
+                            generation==photoGeneration)confirmAsk(caption,photo,fromDraft);
                 });
             }catch(Exception e){ui.post(()->{
-                if(!isDestroyed() && generation==photoGeneration && expected==epoch)notifyText("error");
+                if(isDestroyed() || isFinishing() || generation!=photoGeneration || expected!=epoch)return;
+                if(!sharedImage){notifyText("error");return;}
+                // Some senders grant a missing media item. Never guess a nearby item.
+                new PrivateDialog().setTitle(t("picture")).setMessage(t("pickAgain"))
+                        .setNegativeButton(t("cancel"),null)
+                        .setPositiveButton(t("ok"),(d,i)->{
+                            if(visible && session!=null && expected==epoch && generation==photoGeneration)
+                                choosePhoto(caption,false);
+                        }).show();
             });}
         });
     }
@@ -478,8 +488,12 @@ public final class MainActivity extends Activity {
     }
 
     void choosePhoto(){
+        choosePhoto(draft.getText().toString().trim(),true);
+    }
+    void choosePhoto(String caption,boolean fromDraft){
         pickerEpoch=epoch;
-        photoCaption=draft.getText().toString().trim();
+        pickerUsesDraft=fromDraft;
+        photoCaption=caption;
         try{
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("image/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true),45);

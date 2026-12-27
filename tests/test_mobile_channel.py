@@ -174,7 +174,9 @@ def test_tls_connector_and_fast_restart(tmp_path, monkeypatch):
             assert asyncio.run(gateway.broadcast("private")) == {"meshctx": False}
             assert asyncio.run(gateway.send_to_platform("meshctx", result["device"], "你好"))
             client.headers["Authorization"] = "Bearer " + result["token"]
-            rows = client.post("/v1/sync", json={}).json()["messages"]
+            response = client.post("/v1/sync", json={})
+            assert response.headers["connection"].lower() == "close"
+            rows = response.json()["messages"]
             assert [m["text"] for m in rows] == ["你好"]
         for _ in range(2):
             hub.stop()
