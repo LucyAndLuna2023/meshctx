@@ -161,16 +161,35 @@ class TestBlindTesting:
 class TestScoringDimensions:
     """Test 3: 三维评分 (速度/质量/成本)"""
 
-    def test_speed_scoring(self, engine):
+    def test_speed_scoring(self, engine, monkeypatch):
+        # A real sleep measures host scheduling as well as the fake model.
+        # Keep the concurrent execution path, with a logical clock per worker.
+        from threading import local
+        from types import SimpleNamespace
+        from src.core import model_compare
+
+        clock = local()
+
+        def now():
+            return getattr(clock, "seconds", 0.0)
+
+        monkeypatch.setattr(model_compare, "time", SimpleNamespace(perf_counter=now))
         models = ["fast-model", "slow-model"]
-        result = engine.compare("Test speed", models=models, executor=fake_exec)
-        scored = result.leaderboard
-        fast_model = next(r for r in scored if r.model == "fast-model")
-        slow_model = next(r for r in scored if r.model == "slow-model")
-        # Faster model should score higher on speed
-        assert fast_model.speed_score > slow_model.speed_score, (
-            f"Fast: {fast_model.speed_score}, Slow: {slow_model.speed_score}"
-        )
+        for first, second in [(20, 150), (158, 151), (50, 50), (0, 0)]:
+            delays = dict(zip(models, (first, second)))
+
+            def execute(prompt, model):
+                clock.seconds = now() + delays[model] / 1000
+                return model
+
+            result = engine.compare("Test speed", models=models, executor=execute, parallel=True)
+            assert result.error_count == 0
+            assert [r.latency_ms for r in result.responses] == pytest.approx([first, second])
+            scores = {r.model: r.speed_score for r in result.leaderboard}
+            peak = max(first, second)
+            for model, ms in delays.items():
+                expected = 100 * (1 - ms / peak) if peak else 100
+                assert scores[model] == pytest.approx(expected)
 
     def test_quality_scoring(self, engine):
         models = ["fast-model", "mid-model"]  # mid-model gives longer response
